@@ -1,0 +1,118 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-obsidian: #05070d;
+  --solana-emerald: #14f195;
+  --solana-violet: #9945ff;
+  --solana-cyan: #22d3ee;
+}
+
+html,
+body {
+  background-color: #05070d;
+  color: #f8fafc;
+  min-height: 100%;
+  overflow-x: hidden;
+}
+
+body {
+  font-family: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  background-image:
+    radial-gradient(ellipse 65% 45% at 15% 10%, rgba(20, 241, 149, 0.09), transparent 70%),
+    radial-gradient(ellipse 55% 45% at 85% 15%, rgba(153, 69, 255, 0.11), transparent 70%),
+    radial-gradient(ellipse 60% 45% at 50% 95%, rgba(34, 211, 238, 0.06), transparent 75%);
+  background-attachment: fixed;
+}
+
+.font-mono-num {
+  font-family: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+@layer utilities {
+  .glass-panel {
+    background: linear-gradient(145deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.018));
+    backdrop-filter: blur(22px);
+    -webkit-backdrop-filter: blur(22px);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    box-shadow:
+      0 12px 40px rgba(0, 0, 0, 0.52),
+      inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+
+  .glass-pill {
+    background: rgba(255, 255, 255, 0.05);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+  }
+
+  .glass-emerald {
+    background: linear-gradient(135deg, rgba(20, 241, 149, 0.14), rgba(34, 211, 238, 0.06));
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(20, 241, 149, 0.3);
+  }
+}
+
+/* Custom dark scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(5, 7, 13, 0.6);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+/* Solana Wallet Adapter dark glassmorphic overrides */
+.wallet-adapter-button-trigger {
+  background: rgba(255, 255, 255, 0.06) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  backdrop-filter: blur(12px) !important;
+  border-radius: 0.75rem !important;
+  height: 2.25rem !important;
+  padding: 0 0.875rem !important;
+  font-family: var(--font-inter), ui-sans-serif, sans-serif !important;
+  font-size: 0.8125rem !important;
+  font-weight: 500 !important;
+  color: #f8fafc !important;
+  transition: all 0.2s ease !important;
+}
+
+.wallet-adapter-button-trigger:hover {
+  background: rgba(20, 241, 149, 0.12) !important;
+  border-color: rgba(20, 241, 149, 0.35) !important;
+}
+
+.wallet-adapter-modal-wrapper {
+  background: #0b0f1c !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  border-radius: 1.25rem !important;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75) !important;
+}
+
+.wallet-adapter-modal-title {
+  color: #f8fafc !important;
+}
+
+.wallet-adapter-modal-list .wallet-adapter-button {
+  border-radius: 0.75rem !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+}
+
+.wallet-adapter-modal-list .wallet-adapter-button:hover {
+  background: rgba(20, 241, 149, 0.12) !important;
+}

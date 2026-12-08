@@ -1,0 +1,61 @@
+'use client';
+
+import '@solana/wallet-adapter-react-ui/styles.css';
+
+import dynamic from 'next/dynamic';
+import { useMemo, type ReactNode } from 'react';
+import { ConnectionProvider, WalletProvider } from '@solana/wallet-adapter-react';
+import { WalletModalProvider } from '@solana/wallet-adapter-react-ui';
+import { PhantomWalletAdapter } from '@solana/wallet-adapter-phantom';
+import { SolflareWalletAdapter } from '@solana/wallet-adapter-solflare';
+import { clusterApiUrl } from '@solana/web3.js';
+
+const DynamicWalletMultiButton = dynamic(
+  () => import('@solana/wallet-adapter-react-ui').then((mod) => mod.WalletMultiButton),
+  {
+    ssr: false,
+    loading: () => (
+      <div
+        aria-hidden="true"
+        className="h-9 w-36 animate-pulse rounded-xl border border-white/10 bg-white/[0.06]"
+      />
+    ),
+  }
+);
+
+export function getClientSolanaNetwork(): 'devnet' | 'mainnet-beta' {
+  return process.env.NEXT_PUBLIC_SOLANA_NETWORK === 'mainnet-beta' ? 'mainnet-beta' : 'devnet';
+}
+
+export function ConnectWalletButton({ className = '' }: { className?: string }) {
+  return (
+    <div className={className}>
+      <DynamicWalletMultiButton />
+    </div>
+  );
+}
+
+export function WalletContextProvider({ children }: { children: ReactNode }) {
+  const network = getClientSolanaNetwork();
+
+  const endpoint = useMemo(() => {
+    const customRpc = process.env.NEXT_PUBLIC_SOLANA_RPC_URL?.trim();
+    if (customRpc) {
+      return customRpc;
+    }
+    return clusterApiUrl(network);
+  }, [network]);
+
+  const wallets = useMemo(
+    () => [new PhantomWalletAdapter(), new SolflareWalletAdapter()],
+    []
+  );
+
+  return (
+    <ConnectionProvider endpoint={endpoint}>
+      <WalletProvider wallets={wallets} autoConnect>
+        <WalletModalProvider>{children}</WalletModalProvider>
+      </WalletProvider>
+    </ConnectionProvider>
+  );
+}
