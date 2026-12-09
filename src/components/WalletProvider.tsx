@@ -17,14 +17,16 @@ const DynamicWalletMultiButton = dynamic(
     loading: () => (
       <div
         aria-hidden="true"
-        className="h-9 w-36 animate-pulse rounded-xl border border-white/10 bg-white/[0.06]"
+        className="h-9 w-36 animate-pulse rounded-xl border border-[#3D2D23] bg-[#2B1F18]"
       />
     ),
   }
 );
 
 export function getClientSolanaNetwork(): 'devnet' | 'mainnet-beta' {
-  return process.env.NEXT_PUBLIC_SOLANA_NETWORK === 'mainnet-beta' ? 'mainnet-beta' : 'devnet';
+  return process.env.NEXT_PUBLIC_SOLANA_NETWORK?.trim().toLowerCase() === 'devnet'
+    ? 'devnet'
+    : 'mainnet-beta';
 }
 
 export function ConnectWalletButton({ className = '' }: { className?: string }) {
@@ -39,6 +41,12 @@ export function WalletContextProvider({ children }: { children: ReactNode }) {
   const network = getClientSolanaNetwork();
 
   const endpoint = useMemo(() => {
+    if (network === 'mainnet-beta') {
+      const mainnetRpc = process.env.NEXT_PUBLIC_SOLANA_MAINNET_RPC_URL?.trim();
+      if (mainnetRpc) {
+        return mainnetRpc;
+      }
+    }
     const customRpc = process.env.NEXT_PUBLIC_SOLANA_RPC_URL?.trim();
     if (customRpc) {
       return customRpc;

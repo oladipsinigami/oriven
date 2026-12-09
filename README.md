@@ -4,16 +4,14 @@
 
 Oriven answers the two questions everyday Solana users actually care about — in plain English, without ten-tab pro-trader clutter:
 
-1. **Token Ownership X-Ray ("Who actually holds this coin?")** — Paste any Solana mint address or search any long-tail token to immediately see:
-   - Who holds supply (`Top 10`, `11–20`, `21–40`, `Everyone Else`) and the ranked Top 10 wallets with Solscan links.
-   - Real Solana DEX liquidity, 24h volume, FDV, CoinGecko GT Score, Mint/Freeze authority, Honeypot status, and developer holdings.
-   - **30-Day Holders Topping Up vs. Topping Down** plotted directly against 30-day OHLCV price peak-to-now drawdown.
-   - Live DEX Buy vs. Sell pressure and recent whale swaps, plus 1-click **Solana Blink** sharing.
-2. **My Wallet X-Ray & 1-Tap Consolidator ("Sweep into SOL, USDC, or USDT")** — Connect Phantom/Solflare or paste any Solana address (read-only audit mode) to:
-   - Scan both **SPL Token** and **Token-2022** accounts on Solana.
-   - Batch-price and liquidity-check every holding with live CoinGecko data across 4 actionable buckets (`Empty Accounts`, `Dead / Illiquid Tokens`, `Liquid Long-Tail Dust`, `Core Holdings`).
-   - **1-Tap Burn & Close** empty and dead token accounts to reclaim locked `~0.00204 SOL` rent deposits.
-   - **Sweep Liquid Dust** directly into **SOL, USDC, or USDT** on Solana.
+1. **Explore — Exit Reality & Creator/Whale Footprint** — Paste any Solana mint address or search any long-tail token to answer whether you can actually exit without becoming whale liquidity:
+   - **Live Exit Reality Check (Jupiter Swap v1):** Simulates selling `$100` / `$500` / `$2,500` right now to compare **real executable USDC/SOL payout vs. paper spot value**, price impact %, active AMM routes (or flags `"No executable DEX route"`), and **Top-10 accounts vs. pool liquidity overhang**.
+   - **Onchain Authority & Whale Footprint:** Resolves Metaplex Token Metadata PDA authority/creators (`Mutable` vs `Immutable`) and lets you inspect any Top-10 holder or authority wallet's other Mainnet SPL holdings (including how many are dead/illiquid `<$5K`).
+   - **Distribution & 30-Day Holder Count:** Shows `Top 10`, `11–20`, `21–40`, and `Others` share alongside 30-day recorded holder count vs. daily OHLCV price, DEX buy/sell swaps, contract authority flags, and **Solana Blink** sharing.
+2. **My wallet — Cashable Reality & 1-Tap Recovery** — Connect Phantom/Solflare or paste any Solana address (read-only audit mode) to:
+   - Distinguish **Cashable Reality** (SOL + liquid holdings + sweepable dust + reclaimable rent) from **Trapped / Illiquid Bags** (`<$5K` DEX pool).
+   - Scan both **SPL Token** and **Token-2022** accounts with live CoinGecko batch pricing across 4 buckets (`Empty accounts`, `Liquid dust`, `Dead / illiquid tokens`, `Protected & core holdings`).
+   - Review and close empty token accounts (`Burn + CloseAccount`) to reclaim locked `~0.00204 SOL` rent, or sweep liquid dust into **SOL, USDC, or USDT** on Solana.
 
 ---
 
@@ -50,7 +48,7 @@ All upstream requests use single-flight coalescing with server-side TTL caching 
 
 ## How Solana is used
 
-- **Dual-Program Wallet Scanning (`@solana/web3.js`):** Queries both the standard **SPL Token Program** (`TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA`) and **Token-2022 Program** (`TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb`) via `getParsedTokenAccountsByOwner` plus native `SOL` balance, supporting both connected wallets (Phantom / Solflare) and instant read-only address audits.
+- **Dual-Program Wallet & Metadata Resolution (`@solana/web3.js`):** Queries both **SPL Token** and **Token-2022** accounts via `getParsedTokenAccountsByOwner` plus native `SOL` balance, and decodes Metaplex Token Metadata PDAs (`metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s`) in a single RPC call to surface onchain creators, update authority, and mutability.
 - **Pure `@solana/web3.js` SPL `Burn` & `CloseAccount` Builder:** Encodes SPL Token & Token-2022 `Burn` (opcode `8`) and `CloseAccount` (opcode `9`) instructions directly, batching up to 10 account closures per transaction (<1,232-byte Solana MTU) to reclaim locked `~0.00203928 SOL` rent per closed account.
 - **1-Tap Sweep Into `SOL`, `USDC`, or `USDT`:** Routes liquid long-tail dust through **Jupiter Swap API v1** (`lite-api.jup.ag/swap/v1/quote` + `/swap`, `wrapAndUnwrapSol: true`) on `mainnet-beta`, or builds real wallet-signable **SPL Memo** consolidation preview transactions on `devnet` for safe testing.
 - **Spec-Compliant Solana Actions / Blinks (`v2.1.3`):**
@@ -80,8 +78,8 @@ cp .env.example .env.local
 COINGECKO_PRO_API_KEY=your_coingecko_analyst_or_pro_key
 # Or use COINGECKO_DEMO_API_KEY=... (or leave both blank for public fallback)
 
-# Transaction execution network: 'devnet' (safe memo preview) or 'mainnet-beta' (live Jupiter swaps)
-NEXT_PUBLIC_SOLANA_NETWORK=devnet
+# Transaction execution network: 'mainnet-beta' (default — live Jupiter swaps & rent reclaim) or 'devnet' (safe memo preview)
+NEXT_PUBLIC_SOLANA_NETWORK=mainnet-beta
 
 # Optional custom RPC URLs for higher rate limits
 NEXT_PUBLIC_SOLANA_RPC_URL=
@@ -117,6 +115,8 @@ npm test
 - `src/lib/solana-constants.ts` — Solana `SOL`/`USDC`/`USDT` mints, featured X-Ray tokens, SPL/Token-2022 program IDs, and rent constants.
 - `src/lib/oriven-coingecko.ts` — 6-endpoint CoinGecko Analyst Ownership X-Ray engine, multi-mint batch pricer, pool search, and verdict engine.
 - `src/lib/wallet-scanner.ts` — Solana SPL + Token-2022 scanner and deterministic 4-bucket classifier.
+- `src/lib/exit-reality.ts` — Real-time Jupiter Swap v1 sell-quote simulator and Top-10 vs. pool overhang calculator.
+- `src/lib/token-creator.ts` — Pure Metaplex Token Metadata PDA binary decoder for onchain authority & creators.
 - `src/lib/solana-consolidate.ts` — Pure `@solana/web3.js` `Burn + CloseAccount` batcher, Jupiter Swap API v1 / Devnet sweep builder, and Solana Actions v2.1.3 transaction builder.
 - `src/components/` — `TokenXRayView`, `OwnershipMap`, `HolderTrendChart`, `WalletScanView`, `ConsolidatePanel`, `WalletProvider`, `CoinGeckoBadge`.
 - `src/app/api/` — `/api/xray`, `/api/token-search`, `/api/prices`, `/api/wallet/scan`, `/api/wallet/reclaim`, `/api/wallet/sweep`, `/api/actions/trade`, `/api/actions/icon`, and `/actions.json`.

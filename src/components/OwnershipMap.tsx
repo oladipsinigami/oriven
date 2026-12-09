@@ -1,14 +1,23 @@
 'use client';
 
-import { ExternalLink, Users } from 'lucide-react';
-import { formatFiat, shortAddress } from '@/lib/format';
-import type { FiatCurrency, HolderDistributionBands, HolderSlice } from '@/types/oriven';
+import { useState } from 'react';
+import { ArrowRight, ArrowUp, Check, Copy, ExternalLink } from 'lucide-react';
+import { formatFiat, formatRelativeTime, shortAddress } from '@/lib/format';
+import type {
+  FiatCurrency,
+  HolderDistributionBands,
+  HolderSlice,
+  TokenCreatorContext,
+} from '@/types/oriven';
 
 interface OwnershipMapProps {
   symbol: string;
   holderCount: number | null;
+  holdersLastUpdated?: string | null;
   distribution: HolderDistributionBands;
   topHolders: HolderSlice[];
+  creatorContext?: TokenCreatorContext | null;
+  onInspectFootprint?: (address: string, roleLabel: string) => void;
   currency: FiatCurrency;
   fiatRates: Record<FiatCurrency, number>;
   privacyMode: boolean;
@@ -17,12 +26,18 @@ interface OwnershipMapProps {
 export function OwnershipMap({
   symbol,
   holderCount,
+  holdersLastUpdated = null,
   distribution,
   topHolders,
+  creatorContext = null,
+  onInspectFootprint,
   currency,
   fiatRates,
   privacyMode,
 }: OwnershipMapProps) {
+  const [showAllHolders, setShowAllHolders] = useState(false);
+  const [copiedAddr, setCopiedAddr] = useState<string | null>(null);
+
   const hasBands =
     distribution.top10Pct !== null ||
     distribution.band11To20Pct !== null ||
@@ -34,197 +49,309 @@ export function OwnershipMap({
   const b2140 = Math.max(0, distribution.band21To40Pct ?? 0);
   const rest = Math.max(0, distribution.restPct ?? 0);
   const bandSum = top10 + b1120 + b2140 + rest;
-  // Scale against 100% of supply (or bandSum if rounding pushes >100%) so partial bands never stretch to 100%
   const barScale = Math.max(100, bandSum);
-
-  const top10Color =
-    top10 >= 70
-      ? 'bg-rose-500'
-      : top10 >= 50
-        ? 'bg-amber-400'
-        : 'bg-violet-400';
 
   const bandItems = [
     {
-      label: 'Top 10 Wallets',
+      label: 'Top 10 accounts',
       value: distribution.top10Pct,
-      dotClass: top10Color,
-      hint: 'Largest whales & DEX vaults',
+      colorHex: '#F4ECE0',
     },
     {
-      label: 'Rank 11–20',
+      label: 'Ranks 11–20',
       value: distribution.band11To20Pct,
-      dotClass: 'bg-cyan-400',
-      hint: 'Mid-tier large holders',
+      colorHex: '#D49B63',
     },
     {
-      label: 'Rank 21–40',
+      label: 'Ranks 21–40',
       value: distribution.band21To40Pct,
-      dotClass: 'bg-sky-400',
-      hint: 'Secondary whales',
+      colorHex: '#8F6B52',
     },
     {
-      label: 'Everyone Else',
+      label: 'Other accounts',
       value: distribution.restPct,
-      dotClass: 'bg-[#14F195]',
-      hint: 'Community & retail wallets',
+      colorHex: '#46352A',
     },
   ];
 
+  const visibleHolders = showAllHolders ? topHolders.slice(0, 10) : topHolders.slice(0, 3);
+  const maxHolderPct = Math.max(1, ...topHolders.map((h) => h.percentage));
+
+  function handleCopyAddress(address: string) {
+    navigator.clipboard?.writeText(address).catch(() => {});
+    setCopiedAddr(address);
+    setTimeout(() => setCopiedAddr((prev) => (prev === address ? null : prev)), 1500);
+  }
+
   return (
-    <section className="glass-panel rounded-2xl p-4 sm:p-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-violet-500/15 text-violet-300">
-            <Users className="h-4 w-4" />
-          </div>
-          <div>
-            <h3 className="text-sm font-semibold text-white">Who Holds {symbol}?</h3>
-            <p className="text-xs text-slate-400">
-              {holderCount !== null
-                ? `${holderCount.toLocaleString('en-US')} onchain holder wallets`
-                : 'Supply split across wallet tiers'}
-            </p>
-          </div>
+    <section className="surface-card rounded-2xl p-5">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h3 className="text-base font-semibold tracking-tight text-[#F4ECE0]">
+            Ownership Distribution
+          </h3>
+          <p className="mt-0.5 text-xs text-[#C8B8A6]">
+            Share of total {symbol} supply across onchain token accounts (vaults &amp; LPs included, not beneficial owners).
+          </p>
         </div>
-        {distribution.top10Pct !== null && (
-          <span
-            className={`font-mono-num rounded-full border px-2.5 py-0.5 text-xs font-medium ${
-              distribution.top10Pct >= 70
-                ? 'border-rose-500/40 bg-rose-500/15 text-rose-200'
-                : distribution.top10Pct >= 50
-                  ? 'border-amber-400/40 bg-amber-400/15 text-amber-200'
-                  : 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200'
-            }`}
-          >
-            Top 10 own {distribution.top10Pct.toFixed(1)}%
+        {holdersLastUpdated && (
+          <span className="font-num text-[11px] text-[#9A8775]">
+            Updated {formatRelativeTime(holdersLastUpdated) || holdersLastUpdated.slice(0, 10)}
           </span>
         )}
       </div>
 
-      {/* Stacked Ownership Band Bar */}
+      {/* Primary Top-10 & Total Recorded Holders figures */}
+      <div className="mt-4 grid grid-cols-2 gap-4 border-b border-[#34261E] pb-4">
+        <div>
+          <div className="font-num text-2xl font-bold tracking-tight text-[#F4ECE0]">
+            {distribution.top10Pct !== null ? `${distribution.top10Pct.toFixed(1)}%` : 'Unavailable'}
+          </div>
+          <div className="text-xs text-[#C8B8A6]">Top 10 accounts</div>
+        </div>
+        <div>
+          <div className="font-num text-2xl font-bold tracking-tight text-[#F4ECE0]">
+            {holderCount !== null ? holderCount.toLocaleString('en-US') : 'Unavailable'}
+          </div>
+          <div className="text-xs text-[#C8B8A6]">Recorded holders</div>
+        </div>
+      </div>
+
+      {/* Proportional Distribution Bar */}
       {hasBands && bandSum > 0 ? (
         <div className="mt-4">
           <div
-            className="flex h-3.5 w-full overflow-hidden rounded-full bg-white/[0.06] ring-1 ring-white/10"
+            className="flex h-3 w-full overflow-hidden rounded-full bg-[#19110D]"
             role="img"
             aria-label={`Supply ownership breakdown for ${symbol}`}
           >
-            {top10 > 0 && (
-              <div
-                style={{ width: `${(top10 / barScale) * 100}%` }}
-                className={`${top10Color} transition-all duration-300`}
-                title={`Top 10 Wallets: ${top10.toFixed(1)}%`}
-              />
-            )}
-            {b1120 > 0 && (
-              <div
-                style={{ width: `${(b1120 / barScale) * 100}%` }}
-                className="bg-cyan-400 transition-all duration-300"
-                title={`Rank 11–20: ${b1120.toFixed(1)}%`}
-              />
-            )}
-            {b2140 > 0 && (
-              <div
-                style={{ width: `${(b2140 / barScale) * 100}%` }}
-                className="bg-sky-400 transition-all duration-300"
-                title={`Rank 21–40: ${b2140.toFixed(1)}%`}
-              />
-            )}
-            {rest > 0 && (
-              <div
-                style={{ width: `${(rest / barScale) * 100}%` }}
-                className="bg-[#14F195] transition-all duration-300"
-                title={`Everyone Else: ${rest.toFixed(1)}%`}
-              />
-            )}
+            {bandItems.map((band) => {
+              const pct = Math.max(0, band.value ?? 0);
+              if (pct <= 0) return null;
+              return (
+                <div
+                  key={band.label}
+                  style={{
+                    width: `${(pct / barScale) * 100}%`,
+                    backgroundColor: band.colorHex,
+                  }}
+                  title={`${band.label}: ${pct.toFixed(1)}%`}
+                />
+              );
+            })}
           </div>
 
-          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
             {bandItems.map((band) => (
-              <div
-                key={band.label}
-                className="rounded-xl border border-white/[0.07] bg-white/[0.025] px-2.5 py-2"
-              >
-                <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-                  <span className={`h-2 w-2 shrink-0 rounded-full ${band.dotClass}`} />
+              <div key={band.label} className="flex items-center justify-between gap-2">
+                <span className="flex min-w-0 items-center gap-1.5 text-[#C8B8A6]">
+                  <span
+                    className="h-2.5 w-2.5 shrink-0 rounded-full border border-white/15"
+                    style={{ backgroundColor: band.colorHex }}
+                  />
                   <span className="truncate">{band.label}</span>
-                </div>
-                <div className="font-mono-num mt-1 text-sm font-semibold text-white">
+                </span>
+                <span className="font-num shrink-0 font-semibold text-[#F4ECE0]">
                   {band.value !== null ? `${band.value.toFixed(1)}%` : 'N/A'}
-                </div>
+                </span>
               </div>
             ))}
           </div>
         </div>
       ) : (
-        <div className="mt-4 rounded-xl border border-white/10 bg-white/[0.02] p-3 text-xs text-slate-400">
-          CoinGecko does not have holder distribution bands indexed for this mint yet.
+        <div className="mt-4 rounded-xl border border-[#362820] bg-[#19110D] px-3.5 py-3 text-xs text-[#C8B8A6]">
+          Distribution band percentages are unavailable from CoinGecko for this mint.
         </div>
       )}
 
-      {/* Ranked Top 10 Holders */}
-      <div className="mt-4">
-        <div className="mb-2 flex items-center justify-between text-xs text-slate-400">
-          <span>Top Holders (Ranked)</span>
-          <span>Share &amp; Value</span>
+      {/* Onchain Authority & Creator Footprint Strip */}
+      <div className="mt-4 rounded-xl border border-[#362820] bg-[#19110D] p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-semibold text-[#F4ECE0]">Onchain metadata authority</span>
+              {creatorContext?.source === 'metaplex_pda' && (
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                    creatorContext.isMutable
+                      ? 'bg-[#E5B869]/15 text-[#E5B869]'
+                      : 'bg-[#8EC999]/15 text-[#8EC999]'
+                  }`}
+                >
+                  {creatorContext.isMutable ? 'Mutable' : 'Immutable'}
+                </span>
+              )}
+            </div>
+            {creatorContext?.source === 'metaplex_pda' && creatorContext.primaryAddress ? (
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#C8B8A6]">
+                <a
+                  href={`https://solscan.io/account/${creatorContext.primaryAddress}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-mono-code inline-flex items-center gap-1 text-[#F4ECE0] hover:text-[#D49B63]"
+                >
+                  {shortAddress(creatorContext.primaryAddress, 6, 6)}
+                  <ExternalLink className="h-3 w-3 text-[#9A8775]" />
+                </a>
+                {creatorContext.updateAuthority &&
+                  creatorContext.updateAuthority !== creatorContext.primaryAddress && (
+                    <span className="text-[11px] text-[#9A8775]">
+                      Authority: {shortAddress(creatorContext.updateAuthority, 4, 4)}
+                    </span>
+                  )}
+              </div>
+            ) : (
+              <p className="mt-1 text-[11px] text-[#9A8775]">
+                {creatorContext
+                  ? 'No Metaplex metadata PDA found for this mint (or RPC unavailable).'
+                  : 'Checking Metaplex metadata PDA…'}
+              </p>
+            )}
+          </div>
+
+          {creatorContext?.source === 'metaplex_pda' &&
+            creatorContext.primaryAddress &&
+            onInspectFootprint && (
+              <button
+                type="button"
+                onClick={() =>
+                  onInspectFootprint(
+                    creatorContext.primaryAddress!,
+                    creatorContext.creators.some(
+                      (c) => c.address === creatorContext.primaryAddress
+                    )
+                      ? 'Onchain Creator'
+                      : 'Update Authority'
+                  )
+                }
+                className="shrink-0 rounded-lg border border-[#3D2D23] bg-[#221813] px-3 py-1.5 text-[11px] font-semibold text-[#F4ECE0] transition hover:border-[#D49B63] hover:bg-[#2B1F18]"
+              >
+                Inspect footprint
+              </button>
+            )}
+        </div>
+      </div>
+
+      {/* Ranked Largest Holders */}
+      <div className="mt-5">
+        <div className="mb-2.5 flex items-center justify-between gap-2">
+          <h4 className="text-sm font-semibold text-[#F4ECE0]">Largest holders</h4>
+          <span className="text-[11px] text-[#9A8775]">% of total supply</span>
         </div>
 
         {topHolders.length > 0 ? (
-          <div className="divide-y divide-white/[0.06] overflow-hidden rounded-xl border border-white/[0.08] bg-black/25">
-            {topHolders.slice(0, 10).map((holder) => {
-              const barWidth = Math.min(100, Math.max(2, holder.percentage * 2.5));
-              return (
-                <div
-                  key={`${holder.rank}-${holder.address}`}
-                  className="flex items-center justify-between gap-2 px-3 py-2 text-xs hover:bg-white/[0.03]"
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="font-mono-num flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-white/[0.06] text-[10px] font-semibold text-slate-300">
-                      #{holder.rank}
-                    </span>
-                    <div className="min-w-0">
-                      <a
-                        href={`https://solscan.io/account/${holder.address}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 font-mono text-xs text-slate-200 transition hover:text-[#14F195]"
-                      >
-                        <span className="truncate">
-                          {holder.label ? `${holder.label} · ` : ''}
-                          {shortAddress(holder.address, 5, 4)}
-                        </span>
-                        <ExternalLink className="h-3 w-3 shrink-0 opacity-60" />
-                      </a>
-                      <div className="mt-1 h-1 w-24 overflow-hidden rounded-full bg-white/[0.06] sm:w-32">
-                        <div
-                          style={{ width: `${barWidth}%` }}
-                          className="h-full rounded-full bg-gradient-to-r from-violet-400 to-[#14F195]"
-                        />
+          <>
+            <div className="divide-y divide-[#34261E] overflow-hidden rounded-xl border border-[#372920] bg-[#19110D]">
+              {visibleHolders.map((holder) => {
+                const barWidth = Math.min(100, Math.max(3, (holder.percentage / maxHolderPct) * 100));
+                const isCopied = copiedAddr === holder.address;
+                return (
+                  <div
+                    key={`${holder.rank}-${holder.address}`}
+                    className="flex items-center justify-between gap-3 px-3.5 py-2.5 transition hover:bg-[#2B1F18]"
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                      <span className="font-num flex h-6 w-7 shrink-0 items-center justify-center rounded-md bg-[#2B1F18] text-[11px] font-semibold text-[#D6C5B3]">
+                        #{holder.rank}
+                      </span>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {holder.label && (
+                            <span className="rounded bg-[#34251C] px-1.5 py-0.5 text-[10px] font-semibold text-[#E8D9C5]">
+                              {holder.label}
+                            </span>
+                          )}
+                          <a
+                            href={`https://solscan.io/account/${holder.address}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-mono-code inline-flex items-center gap-1 text-xs font-medium text-[#F4ECE0] hover:text-[#D49B63]"
+                          >
+                            <span>{shortAddress(holder.address, 5, 4)}</span>
+                            <ExternalLink className="h-3 w-3 shrink-0 text-[#9A8775]" />
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyAddress(holder.address)}
+                            aria-label={`Copy address ${holder.address}`}
+                            className="inline-flex h-5 w-5 items-center justify-center rounded text-[#9A8775] hover:bg-[#34251C] hover:text-[#F4ECE0]"
+                          >
+                            {isCopied ? (
+                              <Check className="h-3 w-3 text-[#8EC999]" />
+                            ) : (
+                              <Copy className="h-3 w-3" />
+                            )}
+                          </button>
+                        </div>
+
+                        <div className="mt-1.5 h-1.5 w-full max-w-[160px] overflow-hidden rounded-full bg-[#34261E]">
+                          <div
+                            style={{ width: `${barWidth}%` }}
+                            className="h-full rounded-full bg-[#F4ECE0]"
+                          />
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  <div className="shrink-0 text-right">
-                    <div className="font-mono-num text-xs font-semibold text-white">
-                      {holder.percentage.toFixed(2)}%
-                    </div>
-                    <div className="font-mono-num text-[11px] text-slate-400">
-                      {holder.valueUsd !== null
-                        ? formatFiat(holder.valueUsd, currency, fiatRates, {
-                            compact: true,
-                            privacyMode,
-                          })
-                        : '—'}
+                    <div className="flex shrink-0 items-center gap-2.5">
+                      <div className="font-num text-right">
+                        <div className="text-xs font-semibold text-[#F4ECE0]">
+                          {holder.percentage.toFixed(2)}%
+                        </div>
+                        <div className="text-[11px] text-[#C8B8A6]">
+                          {holder.valueUsd !== null
+                            ? formatFiat(holder.valueUsd, currency, fiatRates, {
+                                compact: true,
+                                privacyMode,
+                              })
+                            : 'Value unknown'}
+                        </div>
+                      </div>
+                      {onInspectFootprint && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onInspectFootprint(
+                              holder.address,
+                              holder.label ? `Holder #${holder.rank} · ${holder.label}` : `Holder #${holder.rank}`
+                            )
+                          }
+                          aria-label={`Inspect footprint of holder #${holder.rank}`}
+                          className="rounded-lg border border-[#3D2D23] bg-[#221813] px-2 py-1 text-[11px] font-medium text-[#C8B8A6] transition hover:border-[#D49B63] hover:text-[#F4ECE0]"
+                        >
+                          Footprint
+                        </button>
+                      )}
                     </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+
+            {topHolders.length > 3 && (
+              <button
+                type="button"
+                onClick={() => setShowAllHolders((v) => !v)}
+                className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#3D2D23] bg-[#19110D] px-4 py-2.5 text-xs font-semibold text-[#F4ECE0] transition hover:bg-[#2B1F18]"
+              >
+                {showAllHolders ? (
+                  <>
+                    Show top 3 holders
+                    <ArrowUp className="h-3.5 w-3.5" />
+                  </>
+                ) : (
+                  <>
+                    View all {topHolders.length} holders
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </>
+                )}
+              </button>
+            )}
+          </>
         ) : (
-          <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3 text-xs text-slate-400">
-            Top individual holder list is unavailable on CoinGecko for this mint.
+          <div className="rounded-xl border border-[#362820] bg-[#19110D] px-3.5 py-3 text-xs text-[#C8B8A6]">
+            Ranked individual holder accounts are unavailable on CoinGecko for this mint.
           </div>
         )}
       </div>

@@ -3,22 +3,27 @@
 import { useEffect, useState } from 'react';
 import { useWallet } from '@solana/wallet-adapter-react';
 import {
+  AlertTriangle,
+  ArrowRight,
+  Check,
   CheckSquare,
-  Coins,
-  Flame,
+  ChevronDown,
+  ChevronLeft,
+  ChevronUp,
+  Copy,
+  Info,
   Loader2,
-  Radar,
+  MoreHorizontal,
   RefreshCw,
   Search,
-  ShieldCheck,
   Square,
-  Trash2,
   Wallet,
 } from 'lucide-react';
 import { CoinGeckoBadge } from '@/components/CoinGeckoBadge';
-import { ConsolidatePanel } from '@/components/ConsolidatePanel';
+import { ConsolidatePanel, type ReviewMode } from '@/components/ConsolidatePanel';
+import { SolanaMark } from '@/components/OrivenLogo';
 import { formatFiat, formatTokenAmount, shortAddress } from '@/lib/format';
-import { SAMPLE_DEMO_WALLET } from '@/lib/solana-constants';
+import { SAMPLE_DEMO_WALLET, SWEEP_TARGET_LIST } from '@/lib/solana-constants';
 import type {
   FiatCurrency,
   HoldingBucket,
@@ -32,46 +37,42 @@ interface WalletScanViewProps {
   currency: FiatCurrency;
   fiatRates: Record<FiatCurrency, number>;
   privacyMode: boolean;
+  externalAddress?: string | null;
   onInspectToken: (mint: string) => void;
+  onBackToExplore: () => void;
+  onOpenSettings: () => void;
 }
 
-const BUCKET_META: Record<
+const BUCKET_ORDER: HoldingBucket[] = [
+  'empty_rent',
+  'liquid_dust',
+  'dead_or_risky',
+  'core_holding',
+];
+
+const BUCKET_COPY: Record<
   HoldingBucket,
-  {
-    title: string;
-    subtitle: string;
-    accentCls: string;
-    badgeCls: string;
-    Icon: typeof Trash2;
-  }
+  { title: string; badge: string; badgeCls: string }
 > = {
   empty_rent: {
-    title: 'Empty Accounts (Locked SOL Rent)',
-    subtitle: 'Zero balance accounts locking ~0.00204 SOL each — 100% safe to close.',
-    accentCls: 'text-emerald-300',
-    badgeCls: 'border-emerald-400/30 bg-emerald-400/15 text-emerald-200',
-    Icon: Trash2,
-  },
-  dead_or_risky: {
-    title: 'Dead / Illiquid Tokens',
-    subtitle: 'No real DEX liquidity (<$5K) or worth <$0.05 — burn & close for SOL rent.',
-    accentCls: 'text-rose-300',
-    badgeCls: 'border-rose-500/30 bg-rose-500/15 text-rose-200',
-    Icon: Flame,
+    title: 'Empty accounts',
+    badge: 'Eligible to close · Rent can be released',
+    badgeCls: 'text-[#8EC999]',
   },
   liquid_dust: {
-    title: 'Liquid Long-Tail Dust ($0.05 – $25)',
-    subtitle: 'Real DEX liquidity verified by CoinGecko — sweep into SOL, USDC, or USDT.',
-    accentCls: 'text-cyan-300',
-    badgeCls: 'border-cyan-400/30 bg-cyan-400/15 text-cyan-200',
-    Icon: Coins,
+    title: 'Liquid dust',
+    badge: 'Sweepable into SOL, USDC, or USDT',
+    badgeCls: 'text-[#D49B63]',
+  },
+  dead_or_risky: {
+    title: 'Dead / illiquid tokens',
+    badge: 'Requires manual review · Closing burns balance',
+    badgeCls: 'text-[#E5B869]',
   },
   core_holding: {
-    title: 'Core Holdings ($25+ & Stables)',
-    subtitle: 'Your main positions — tap X-Ray to inspect who controls supply.',
-    accentCls: 'text-violet-300',
-    badgeCls: 'border-violet-400/30 bg-violet-400/15 text-violet-200',
-    Icon: ShieldCheck,
+    title: 'Protected & core holdings',
+    badge: 'Ineligible for cleanup · Protected by Oriven rules',
+    badgeCls: 'text-[#9A8775]',
   },
 };
 
@@ -79,7 +80,10 @@ export function WalletScanView({
   currency,
   fiatRates,
   privacyMode,
+  externalAddress = null,
   onInspectToken,
+  onBackToExplore,
+  onOpenSettings,
 }: WalletScanViewProps) {
   const { publicKey, connected } = useWallet();
 
@@ -91,61 +95,83 @@ export function WalletScanView({
   const [scan, setScan] = useState<WalletScanResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [staleWarning, setStaleWarning] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
 
+  // User-driven selection — NEVER default to pre-selecting destructive burn actions
   const [selectedReclaim, setSelectedReclaim] = useState<Set<string>>(new Set());
   const [selectedSweep, setSelectedSweep] = useState<Set<string>>(new Set());
+  const [expandedBuckets, setExpandedBuckets] = useState<Record<HoldingBucket, boolean>>({
+    empty_rent: false,
+    liquid_dust: false,
+    dead_or_risky: false,
+    core_holding: false,
+  });
+  const [bucketShowLimit, setBucketShowLimit] = useState<Record<HoldingBucket, number>>({
+    empty_rent: 6,
+    liquid_dust: 6,
+    dead_or_risky: 6,
+    core_holding: 6,
+  });
 
-  // Automatically populate connected wallet if no wallet scanned yet
+  const [reviewModal, setReviewModal] = useState<ReviewMode | null>(null);
+  const [copiedAddr, setCopiedAddr] = useState(false);
+  const [showRentInfo, setShowRentInfo] = useState(false);
+
   useEffect(() => {
+    if (externalAddress && externalAddress.trim()) {
+      const clean = externalAddress.trim();
+      setAddressInput(clean);
+      setScanNetwork('mainnet-beta');
+      setActiveAddress(clean);
+      return;
+    }
     if (connected && publicKey && !activeAddress) {
       const addr = publicKey.toBase58();
       setAddressInput(addr);
       setActiveAddress(addr);
     }
-  }, [connected, publicKey, activeAddress]);
+  }, [externalAddress, connected, publicKey, activeAddress]);
 
-  // Execute wallet scan whenever activeAddress, scanNetwork, or refreshTick changes
   useEffect(() => {
     if (!activeAddress) return;
+    const addrToScan = activeAddress;
     let cancelled = false;
     const controller = new AbortController();
 
     async function runScan() {
       setLoading(true);
       setError(null);
+      setStaleWarning(null);
       try {
         const refreshParam = refreshTick > 0 ? '&refresh=1' : '';
         const res = await fetch(
           `/api/wallet/scan?address=${encodeURIComponent(
-            activeAddress
+            addrToScan
           )}&network=${scanNetwork}${refreshParam}`,
           { signal: controller.signal }
         );
         const data = await res.json();
         if (!res.ok) {
-          throw new Error(data?.error || `Wallet scan failed (HTTP ${res.status})`);
+          throw new Error(data?.error || `Wallet audit failed (HTTP ${res.status})`);
         }
         if (!cancelled) {
           const parsed = data as WalletScanResponse;
           setScan(parsed);
-          // Pre-select empty rent accounts & liquid dust for effortless 1-tap preview
-          const initialReclaim = new Set<string>(
-            parsed.holdings
-              .filter((h) => h.bucket === 'empty_rent' && h.canCloseForRent)
-              .map((h) => h.tokenAccount)
-          );
-          const initialSweep = new Set<string>(
-            parsed.holdings
-              .filter((h) => h.bucket === 'liquid_dust' && h.canSweep)
-              .map((h) => h.tokenAccount)
-          );
-          setSelectedReclaim(initialReclaim);
-          setSelectedSweep(initialSweep);
+          setSelectedReclaim(new Set());
+          setSelectedSweep(new Set());
         }
       } catch (err) {
         if (cancelled || (err instanceof Error && err.name === 'AbortError')) return;
-        setError(err instanceof Error ? err.message : 'Unable to scan Solana wallet.');
+        const msg = err instanceof Error ? err.message : 'Unable to audit Solana wallet.';
+        setScan((prev) => {
+          if (prev && prev.address === addrToScan && prev.network === scanNetwork) {
+            setStaleWarning(msg);
+            return prev;
+          }
+          setError(msg);
+          return null;
+        });
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -165,17 +191,23 @@ export function WalletScanView({
     setActiveAddress(trimmed);
   }
 
-  function handleScanConnectedWallet() {
+  function handleLoadSampleAudit() {
+    setAddressInput(SAMPLE_DEMO_WALLET);
+    setScanNetwork('mainnet-beta');
+    setActiveAddress(SAMPLE_DEMO_WALLET);
+  }
+
+  function handleScanOwnWallet() {
     if (!publicKey) return;
     const addr = publicKey.toBase58();
     setAddressInput(addr);
     setActiveAddress(addr);
   }
 
-  function handleLoadDemoWallet() {
-    setAddressInput(SAMPLE_DEMO_WALLET);
-    setScanNetwork('mainnet-beta');
-    setActiveAddress(SAMPLE_DEMO_WALLET);
+  function handleCopyAddress(addr: string) {
+    navigator.clipboard?.writeText(addr).catch(() => {});
+    setCopiedAddr(true);
+    setTimeout(() => setCopiedAddr(false), 1600);
   }
 
   function toggleReclaim(tokenAccount: string) {
@@ -222,195 +254,463 @@ export function WalletScanView({
     }
   }
 
+  function handlePrimaryRecoveryAction() {
+    if (!scan) return;
+    if (selectedReclaim.size > 0) {
+      setReviewModal('reclaim');
+      return;
+    }
+    if (selectedSweep.size > 0) {
+      setReviewModal('sweep');
+      return;
+    }
+    const safeEmpty = scan.holdings.filter(
+      (h) => h.bucket === 'empty_rent' && h.canCloseForRent
+    );
+    if (safeEmpty.length > 0) {
+      setSelectedReclaim(new Set(safeEmpty.map((h) => h.tokenAccount)));
+      setReviewModal('reclaim');
+      return;
+    }
+    const liquidDust = scan.holdings.filter(
+      (h) => h.bucket === 'liquid_dust' && h.canSweep
+    );
+    if (liquidDust.length > 0) {
+      setSelectedSweep(new Set(liquidDust.map((h) => h.tokenAccount)));
+      setReviewModal('sweep');
+    }
+  }
+
   const activeFiatRates = scan?.fiatRates ?? fiatRates;
+  const isOwnConnectedWallet =
+    Boolean(connected && publicKey && scan && publicKey.toBase58() === scan.address);
+  const isSampleAudit = scan?.address === SAMPLE_DEMO_WALLET;
+
+  const selectedReclaimHoldings =
+    scan?.holdings.filter((h) => h.canCloseForRent && selectedReclaim.has(h.tokenAccount)) ?? [];
+  const selectedSweepHoldings =
+    scan?.holdings.filter((h) => h.canSweep && selectedSweep.has(h.tokenAccount)) ?? [];
+
+  const heroRentSol =
+    selectedReclaimHoldings.length > 0
+      ? selectedReclaimHoldings.reduce((sum, h) => sum + h.rentSol, 0)
+      : scan?.summary.reclaimableEmptyRentSol ?? 0;
+
+  const hasEligibleCleanup =
+    (scan?.summary.emptyRentCount ?? 0) > 0 || (scan?.summary.liquidDustCount ?? 0) > 0;
+
+  const primaryCtaLabel =
+    selectedReclaimHoldings.length > 0
+      ? `Review recovery (${selectedReclaimHoldings.length})`
+      : selectedSweepHoldings.length > 0
+        ? `Review sweep (${selectedSweepHoldings.length})`
+        : (scan?.summary.emptyRentCount ?? 0) > 0
+          ? 'Review recovery'
+          : (scan?.summary.liquidDustCount ?? 0) > 0
+            ? 'Review dust sweep'
+            : 'No eligible accounts';
 
   return (
-    <div className="space-y-4">
-      {/* Wallet Scanner Input Card */}
-      <div className="glass-panel rounded-2xl p-4 sm:p-5">
+    <div className="space-y-5">
+      {/* Contextual Mobile Top Bar */}
+      <div className="flex items-center justify-between gap-2 border-b border-[#34261E] pb-3 md:hidden">
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={onBackToExplore}
+            aria-label="Back to Explore"
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#3D2D23] bg-[#221813] text-[#F4ECE0] transition hover:bg-[#2F221A]"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+          <span aria-hidden="true" className="h-4 w-px bg-[#3D2D23]" />
+          <span className="text-sm font-semibold text-[#F4ECE0]">Wallet audit</span>
+        </div>
+
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          aria-label="Wallet and currency settings"
+          className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#3D2D23] bg-[#221813] text-[#C8B8A6] transition hover:bg-[#2F221A] hover:text-[#F4ECE0]"
+        >
+          <MoreHorizontal className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* Explicit Network & Ownership Context + Compact Audit Bar */}
+      <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-base font-semibold text-white sm:text-lg">
-              Solana Wallet X-Ray &amp; Dust Consolidator
-            </h2>
-            <p className="text-xs text-slate-400">
-              Scan your connected wallet or paste any Solana address to uncover locked SOL rent, dead tokens, and sweepable dust.
-            </p>
+          <div className="inline-flex items-center gap-2 text-xs font-medium text-[#C8B8A6]">
+            <SolanaMark className="h-3.5 w-3.5 text-[#D49B63]" />
+            <span>{scanNetwork === 'mainnet-beta' ? 'Mainnet' : 'Devnet'}</span>
+            <span aria-hidden="true" className="text-[#594639]">
+              ·
+            </span>
+            <span>{isOwnConnectedWallet ? 'Connected wallet' : 'Read-only'}</span>
           </div>
 
-          <div className="flex items-center gap-2">
-            {/* Read-only Scan Network Toggle */}
-            <div className="inline-flex rounded-xl border border-white/10 bg-black/40 p-0.5 text-[11px]">
-              {(['mainnet-beta', 'devnet'] as const).map((net) => (
+          <div
+            className="inline-flex rounded-full border border-[#372920] bg-[#19110D] p-0.5 text-[11px]"
+            role="group"
+            aria-label="Wallet audit network"
+          >
+            {(['mainnet-beta', 'devnet'] as const).map((net) => {
+              const active = scanNetwork === net;
+              return (
                 <button
                   key={net}
                   type="button"
                   onClick={() => setScanNetwork(net)}
-                  className={`rounded-lg px-2.5 py-1 font-medium transition ${
-                    scanNetwork === net
-                      ? 'bg-white/15 text-white'
-                      : 'text-slate-400 hover:text-slate-200'
+                  className={`rounded-full px-3 py-1 font-semibold transition ${
+                    active
+                      ? 'bg-[#F4ECE0] text-[#1C130E]'
+                      : 'text-[#A89582] hover:text-[#F4ECE0]'
                   }`}
                 >
                   {net === 'mainnet-beta' ? 'Mainnet' : 'Devnet'}
                 </button>
-              ))}
-            </div>
-            <CoinGeckoBadge compact />
+              );
+            })}
           </div>
         </div>
 
-        <form onSubmit={handleFormSubmit} className="mt-3 flex flex-col gap-2 sm:flex-row">
+        {/* Address Audit Search Bar */}
+        <form onSubmit={handleFormSubmit} className="flex flex-col gap-2 sm:flex-row">
           <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9A8775]" />
             <input
               type="text"
               value={addressInput}
               onChange={(e) => setAddressInput(e.target.value)}
-              placeholder="Paste any Solana wallet address (read-only audit)..."
-              aria-label="Solana wallet address to scan"
-              className="w-full rounded-xl border border-white/12 bg-black/40 py-2.5 pl-10 pr-4 font-mono text-xs text-white placeholder-slate-500 outline-none transition focus:border-[#14F195]/50 focus:ring-2 focus:ring-[#14F195]/20 sm:text-sm"
+              placeholder="Paste any Solana wallet address to inspect locked rent and dust…"
+              aria-label="Solana wallet address to audit"
+              className="font-mono-code h-10 w-full rounded-xl border border-[#3D2D23] bg-[#18100C] pl-10 pr-4 text-xs text-[#F4ECE0] placeholder-[#7E6B5A] transition focus:border-[#D49B63] focus:outline-none sm:text-sm"
             />
           </div>
-          <div className="flex gap-2">
+          <div className="flex items-center gap-2">
             <button
               type="submit"
               disabled={loading}
-              className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#14F195] to-cyan-400 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:brightness-110 disabled:opacity-60 sm:flex-initial"
+              className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#F4ECE0] px-4 text-xs font-semibold text-[#1C130E] transition hover:bg-[#E7DAC6] disabled:opacity-50 sm:flex-initial"
             >
-              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Scan Wallet'}
+              {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Audit wallet'}
             </button>
-            {connected && publicKey && (
+
+            <button
+              type="button"
+              onClick={handleLoadSampleAudit}
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[#3D2D23] bg-[#221813] px-3 text-xs font-medium text-[#E7DAC6] transition hover:bg-[#2B1F18]"
+            >
+              <Info className="h-3.5 w-3.5 text-[#D49B63]" />
+              <span>Sample audit</span>
+            </button>
+
+            {connected && publicKey && !isOwnConnectedWallet && (
               <button
                 type="button"
-                onClick={handleScanConnectedWallet}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#14F195]/35 bg-[#14F195]/10 px-3 py-2.5 text-xs font-semibold text-[#14F195] transition hover:bg-[#14F195]/20"
+                onClick={handleScanOwnWallet}
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[#8EC999]/35 bg-[#8EC999]/10 px-3 text-xs font-semibold text-[#8EC999] transition hover:bg-[#8EC999]/20"
               >
                 <Wallet className="h-3.5 w-3.5" />
-                My Wallet
+                <span>My wallet</span>
               </button>
             )}
           </div>
         </form>
-
-        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-          <div className="flex items-center gap-2">
-            <span>No wallet handy?</span>
-            <button
-              type="button"
-              onClick={handleLoadDemoWallet}
-              className="font-medium text-cyan-300 underline decoration-cyan-300/40 underline-offset-2 transition hover:text-white"
-            >
-              Try live Mainnet whale wallet audit
-            </button>
-          </div>
-          {scan && (
-            <button
-              type="button"
-              onClick={() => setRefreshTick((t) => t + 1)}
-              className="inline-flex items-center gap-1 text-slate-300 transition hover:text-white"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-              Rescan
-            </button>
-          )}
-        </div>
       </div>
 
-      {/* Empty Initial Prompt */}
+      {/* Empty Unscanned Entry State */}
       {!activeAddress && !loading && (
-        <div className="glass-panel rounded-2xl p-8 text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-[#14F195]/30 bg-[#14F195]/10 text-[#14F195]">
-            <Wallet className="h-6 w-6" />
+        <section className="surface-card rounded-2xl p-6 text-center sm:p-8">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#2B1F18] text-[#F4ECE0]">
+            <Wallet className="h-5 w-5" />
           </div>
-          <h3 className="mt-3 text-base font-semibold text-white">
-            Find Hidden SOL Rent &amp; Clean Up Long-Tail Dust
-          </h3>
-          <p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-slate-400">
-            Every Solana token you ever traded leaves a <span className="font-mono text-slate-200">~0.00204 SOL</span> rent account behind. Connect Phantom/Solflare or paste any Solana address to audit every holding with live CoinGecko liquidity checks.
+          <h2 className="mt-3 text-base font-semibold text-[#F4ECE0]">
+            Audit locked SOL rent and liquid dust
+          </h2>
+          <p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-[#C8B8A6] sm:text-sm">
+            Every SPL token account you have interacted with holds ~0.00204 SOL in rent reserve. Connect your wallet or paste any public Solana address for a read-only breakdown.
           </p>
-          <button
-            type="button"
-            onClick={handleLoadDemoWallet}
-            className="mt-4 inline-flex items-center gap-2 rounded-xl border border-cyan-400/35 bg-cyan-400/15 px-4 py-2 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-400/25"
-          >
-            Audit Sample Mainnet Wallet
-          </button>
-        </div>
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={handleLoadSampleAudit}
+              className="rounded-xl bg-[#F4ECE0] px-4 py-2.5 text-xs font-semibold text-[#1C130E] transition hover:bg-[#E7DAC6]"
+            >
+              Load Sample Mainnet Audit
+            </button>
+          </div>
+        </section>
       )}
 
-      {/* Loading Spinner */}
+      {/* Initial Loading State */}
       {loading && !scan && (
-        <div className="glass-panel flex items-center justify-center gap-3 rounded-2xl p-8 text-sm text-slate-300">
-          <Loader2 className="h-5 w-5 animate-spin text-[#14F195]" />
-          <span>Scanning SPL Token + Token-2022 accounts &amp; CoinGecko liquidity...</span>
+        <div className="surface-card flex items-center justify-center gap-3 rounded-2xl p-8 text-xs text-[#C8B8A6] sm:text-sm">
+          <Loader2 className="h-5 w-5 animate-spin text-[#D49B63]" />
+          <span>Auditing SPL &amp; Token-2022 accounts and checking CoinGecko DEX liquidity…</span>
         </div>
       )}
 
-      {/* Error */}
-      {error && (
-        <div className="rounded-2xl border border-rose-500/35 bg-rose-500/10 p-4 text-sm text-rose-200">
-          <div className="font-semibold">Wallet scan error</div>
-          <p className="mt-1 text-xs text-rose-200/80">{error}</p>
+      {/* Error State */}
+      {error && !scan && (
+        <div className="surface-card rounded-2xl p-6">
+          <div className="flex items-start gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#E88D7F]/15 text-[#E88D7F]">
+              <AlertTriangle className="h-4 w-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-semibold text-[#F4ECE0]">Wallet audit failed</h3>
+              <p className="mt-1 text-xs text-[#C8B8A6]">{error}</p>
+              <button
+                type="button"
+                onClick={() => setRefreshTick((t) => t + 1)}
+                className="mt-3 rounded-xl bg-[#F4ECE0] px-3.5 py-2 text-xs font-semibold text-[#1C130E]"
+              >
+                Retry
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
-      {/* Loaded Wallet Results */}
+      {/* Loaded Wallet Audit */}
       {scan && (
-        <div className={`space-y-4 transition-opacity ${loading ? 'opacity-70' : 'opacity-100'}`}>
-          {/* Top Summary Strip */}
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            <div className="glass-panel rounded-2xl p-3.5">
-              <div className="text-[11px] text-slate-400">Native SOL Balance</div>
-              <div className="font-mono-num mt-1 text-base font-bold text-white">
-                {privacyMode
-                  ? '•••'
-                  : `${scan.solBalance.toLocaleString('en-US', {
-                      maximumFractionDigits: scan.solBalance >= 1000 ? 2 : 4,
-                    })} SOL`}
+        <div className={`space-y-5 transition-opacity ${loading ? 'opacity-75' : 'opacity-100'}`}>
+          {staleWarning && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5B869]/35 bg-[#362815] px-4 py-2.5 text-xs text-[#F1CF8E]">
+              <span>Rescan failed ({staleWarning}) — showing previous audit snapshot.</span>
+              <button
+                type="button"
+                onClick={() => setRefreshTick((t) => t + 1)}
+                className="font-semibold underline underline-offset-2"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          {/* Compact Wallet Identity Card */}
+          <div className="surface-card flex items-center justify-between gap-3 rounded-2xl px-4 py-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#2B1F18] text-[#F4ECE0]">
+                <Wallet className="h-4 w-4" />
               </div>
-              <div className="font-mono-num text-[11px] text-slate-400">
-                {formatFiat(scan.solValueUsd, currency, activeFiatRates, { privacyMode })}
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-sm font-semibold text-[#F4ECE0]">Solana wallet</span>
+                  {isSampleAudit && (
+                    <span className="whitespace-nowrap rounded-full bg-[#2B1F18] px-2 py-0.5 text-[10px] font-medium text-[#D6C5B3]">
+                      Sample audit
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5 text-xs text-[#C8B8A6]">
+                  <span className="font-mono-code truncate">{shortAddress(scan.address, 4, 4)}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyAddress(scan.address)}
+                    aria-label="Copy wallet address"
+                    className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-[#2B1F18]"
+                  >
+                    {copiedAddr ? (
+                      <Check className="h-3 w-3 text-[#8EC999]" />
+                    ) : (
+                      <Copy className="h-3 w-3 text-[#9A8775]" />
+                    )}
+                  </button>
+                </div>
               </div>
             </div>
 
-            <div className="glass-panel rounded-2xl p-3.5">
-              <div className="text-[11px] text-slate-400">Reclaimable SOL Rent</div>
-              <div className="font-mono-num mt-1 text-base font-bold text-[#14F195]">
-                {privacyMode ? '•••' : `${scan.summary.totalReclaimableSol.toFixed(5)} SOL`}
+            <div className="flex shrink-0 items-center gap-2.5 sm:gap-3.5">
+              <div className="font-num text-right">
+                <div className="text-[11px] text-[#9A8775]">Native SOL</div>
+                <div className="whitespace-nowrap text-xs font-semibold text-[#F4ECE0]">
+                  {privacyMode
+                    ? '•••'
+                    : `${scan.solBalance.toLocaleString('en-US', {
+                        maximumFractionDigits:
+                          scan.solBalance >= 100
+                            ? 2
+                            : scan.solBalance >= 0.01 || scan.solBalance === 0
+                              ? 4
+                              : 5,
+                      })} SOL`}
+                </div>
               </div>
-              <div className="font-mono-num text-[11px] text-slate-400">
-                {formatFiat(scan.summary.totalReclaimableUsd, currency, activeFiatRates, {
-                  privacyMode,
-                })}{' '}
-                ({scan.summary.emptyRentCount + scan.summary.deadOrRiskyCount} accounts)
-              </div>
-            </div>
-
-            <div className="glass-panel rounded-2xl p-3.5">
-              <div className="text-[11px] text-slate-400">Sweepable Liquid Dust</div>
-              <div className="font-mono-num mt-1 text-base font-bold text-cyan-300">
-                {formatFiat(scan.summary.sweepableDustUsd, currency, activeFiatRates, {
-                  privacyMode,
-                })}
-              </div>
-              <div className="text-[11px] text-slate-400">
-                {scan.summary.liquidDustCount} liquid token{scan.summary.liquidDustCount === 1 ? '' : 's'}
-              </div>
-            </div>
-
-            <div className="glass-panel rounded-2xl p-3.5">
-              <div className="text-[11px] text-slate-400">Total Token Accounts</div>
-              <div className="font-mono-num mt-1 text-base font-bold text-white">
-                {scan.summary.totalAccounts.toLocaleString('en-US')}
-              </div>
-              <div className="truncate font-mono text-[11px] text-slate-400">
-                {shortAddress(scan.address, 5, 5)} · {scan.network === 'mainnet-beta' ? 'Mainnet' : 'Devnet'}
-              </div>
+              <button
+                type="button"
+                onClick={() => setRefreshTick((t) => t + 1)}
+                aria-label="Rescan wallet"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#3D2D23] bg-[#19110D] text-[#C8B8A6] transition hover:bg-[#2B1F18] hover:text-[#F4ECE0]"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              </button>
             </div>
           </div>
 
-          {/* 1-Tap Consolidator Panel */}
+          {/* Focal Roasted Chocolate Rent Card + Liquid Dust Card */}
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.2fr_1fr]">
+            {/* Left/Top: Estimated Reclaimable Rent Card with Touch of Cream CTA */}
+            <section className="surface-chocolate flex flex-col justify-between rounded-2xl p-5 sm:p-6">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-[#E7DAC6]">
+                    <span>
+                      {selectedReclaimHoldings.length > 0
+                        ? 'Selected reclaimable rent'
+                        : 'Estimated reclaimable rent'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowRentInfo((v) => !v)}
+                      aria-label="Explain reclaimable SOL rent"
+                      className="text-[#C8B8A6] hover:text-[#FAF5EC]"
+                    >
+                      <Info className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="font-num mt-2 text-3xl font-bold tracking-tight text-[#FAF5EC] sm:text-4xl">
+                    {privacyMode ? '•••' : `${heroRentSol.toFixed(4)} SOL`}
+                  </div>
+
+                  <p className="font-num mt-1 text-xs text-[#D6C5B3]">
+                    {selectedReclaimHoldings.length > 0
+                      ? `${selectedReclaimHoldings.length} selected account${selectedReclaimHoldings.length === 1 ? '' : 's'} · ${formatFiat(
+                          heroRentSol * scan.solPriceUsd,
+                          currency,
+                          activeFiatRates,
+                          { privacyMode }
+                        )}`
+                      : `${scan.summary.emptyRentCount} eligible empty account${
+                          scan.summary.emptyRentCount === 1 ? '' : 's'
+                        } · ${formatFiat(
+                          scan.summary.reclaimableEmptyRentSol * scan.solPriceUsd,
+                          currency,
+                          activeFiatRates,
+                          { privacyMode }
+                        )}`}
+                  </p>
+                </div>
+
+                <div
+                  aria-hidden="true"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#FAF5EC]/10 text-[#F4ECE0]"
+                >
+                  <SolanaMark className="h-5 w-5" />
+                </div>
+              </div>
+
+              {showRentInfo && (
+                <p className="mt-3 rounded-xl bg-[#19110D]/80 px-3 py-2 text-[11px] leading-relaxed text-[#E7DAC6]">
+                  Empty SPL accounts hold ~0.00204 SOL in refundable rent. Closing them releases SOL back to your wallet without affecting other tokens. Dead/illiquid tokens are excluded here unless you explicitly opt in below.
+                </p>
+              )}
+
+              <div className="mt-5">
+                <button
+                  type="button"
+                  disabled={
+                    !hasEligibleCleanup &&
+                    selectedReclaimHoldings.length === 0 &&
+                    selectedSweepHoldings.length === 0
+                  }
+                  onClick={handlePrimaryRecoveryAction}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#F4ECE0] px-4 py-3 text-sm font-semibold text-[#1C130E] transition hover:bg-[#E7DAC6] disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <span>{primaryCtaLabel}</span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </div>
+            </section>
+
+            {/* Right: Paper Value vs. Cashable Reality & Sweepable Dust */}
+            <section className="surface-card flex flex-col justify-between rounded-2xl p-5">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[#C8B8A6]">
+                    Cashable reality vs. trapped bags
+                  </span>
+                  <div className="inline-flex rounded-lg border border-[#362820] bg-[#19110D] p-0.5">
+                    {SWEEP_TARGET_LIST.map((target) => {
+                      const active = targetSymbol === target.symbol;
+                      return (
+                        <button
+                          key={target.symbol}
+                          type="button"
+                          onClick={() => setTargetSymbol(target.symbol)}
+                          className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
+                            active
+                              ? 'bg-[#F4ECE0] text-[#1C130E]'
+                              : 'text-[#A89582] hover:text-[#F4ECE0]'
+                          }`}
+                        >
+                          {target.symbol}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="font-num mt-2 text-2xl font-bold text-[#F4ECE0]">
+                  {formatFiat(
+                    scan.summary.totalPortfolioUsd + scan.summary.totalReclaimableUsd,
+                    currency,
+                    activeFiatRates,
+                    { compact: true, privacyMode }
+                  )}
+                </div>
+                <p className="mt-0.5 text-xs text-[#C8B8A6]">
+                  Cashable SOL, liquid holdings &amp; rent ·{' '}
+                  <strong className="font-num font-semibold text-[#F4ECE0]">
+                    {formatFiat(scan.summary.sweepableDustUsd, currency, activeFiatRates, {
+                      privacyMode,
+                    })}
+                  </strong>{' '}
+                  in {scan.summary.liquidDustCount} sweepable dust token
+                  {scan.summary.liquidDustCount === 1 ? '' : 's'} →{' '}
+                  <strong className="font-semibold text-[#F4ECE0]">{targetSymbol}</strong>
+                </p>
+              </div>
+
+              <div className="mt-4 grid grid-cols-3 gap-2 border-t border-[#34261E] pt-3.5 text-xs">
+                <div>
+                  <div className="text-[11px] text-[#9A8775]">Total accounts</div>
+                  <div className="font-num font-semibold text-[#F4ECE0]">
+                    {scan.summary.totalAccounts}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-[#9A8775]">Liquid dust</div>
+                  <div className="font-num font-semibold text-[#8EC999]">
+                    {scan.summary.liquidDustCount} bags
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-[#9A8775]">Trapped / illiquid</div>
+                  <div className="font-num font-semibold text-[#E5B869]">
+                    {scan.summary.deadOrRiskyCount} bags
+                  </div>
+                </div>
+              </div>
+
+              {selectedSweepHoldings.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setReviewModal('sweep')}
+                  className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl border border-[#F4ECE0]/45 bg-[#2B1F18] px-4 py-2.5 text-xs font-semibold text-[#F4ECE0] transition hover:bg-[#382920]"
+                >
+                  <span>
+                    Review sweep ({selectedSweepHoldings.length} → {targetSymbol})
+                  </span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </section>
+          </div>
+
+          {/* Pre-signature Review Sheet & Confirmed Tx Log */}
           <ConsolidatePanel
             scan={scan}
             selectedReclaimAccounts={selectedReclaim}
@@ -420,109 +720,168 @@ export function WalletScanView({
             currency={currency}
             fiatRates={activeFiatRates}
             privacyMode={privacyMode}
+            reviewModalOpen={reviewModal}
+            onOpenReviewModal={setReviewModal}
+            onCloseReviewModal={() => setReviewModal(null)}
             onSuccessRefresh={() => setRefreshTick((t) => t + 1)}
-            onSwitchScanNetwork={(net) => setScanNetwork(net)}
+            onSwitchScanNetwork={setScanNetwork}
           />
 
-          {/* 4 Bucketed Holding Sections */}
-          {scan.holdings.length === 0 ? (
-            <div className="glass-panel rounded-2xl p-6 text-center text-sm text-slate-300">
-              This wallet has zero SPL Token accounts on {scan.network}. Nothing locked, nothing to clean!
+          {/* Accounts Breakdown Section */}
+          <section className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-[#F4ECE0]">Accounts</h2>
+              <span className="font-num text-xs text-[#C8B8A6]">
+                {scan.summary.totalAccounts} total
+              </span>
             </div>
-          ) : (
-            <div className="space-y-4">
-              {(['empty_rent', 'dead_or_risky', 'liquid_dust', 'core_holding'] as const).map(
-                (bucket) => {
+
+            {scan.holdings.length === 0 ? (
+              <div className="surface-card rounded-2xl p-6 text-center text-xs text-[#C8B8A6]">
+                Zero SPL Token accounts found on {scan.network}. No locked rent to release.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {BUCKET_ORDER.map((bucket) => {
                   const items = scan.holdings.filter((h) => h.bucket === bucket);
                   if (items.length === 0) return null;
-                  const meta = BUCKET_META[bucket];
-                  const BucketIcon = meta.Icon;
+                  const meta = BUCKET_COPY[bucket];
+                  const expanded = expandedBuckets[bucket];
                   const selectable =
                     bucket === 'empty_rent' ||
-                    bucket === 'dead_or_risky' ||
-                    bucket === 'liquid_dust';
+                    bucket === 'liquid_dust' ||
+                    bucket === 'dead_or_risky';
+
+                  const selectedInBucket =
+                    bucket === 'liquid_dust'
+                      ? items.filter((h) => selectedSweep.has(h.tokenAccount)).length
+                      : items.filter((h) => selectedReclaim.has(h.tokenAccount)).length;
 
                   return (
-                    <section key={bucket} className="glass-panel rounded-2xl p-4 sm:p-5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2.5">
-                          <BucketIcon className={`h-4 w-4 shrink-0 ${meta.accentCls}`} />
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <h3 className="text-sm font-semibold text-white">{meta.title}</h3>
-                              <span
-                                className={`font-mono-num rounded-full border px-2 py-0.5 text-[10px] font-semibold ${meta.badgeCls}`}
-                              >
+                    <div key={bucket} className="surface-card overflow-hidden rounded-2xl">
+                      {/* Group Header */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedBuckets((prev) => ({ ...prev, [bucket]: !prev[bucket] }))
+                          }
+                          aria-expanded={expanded}
+                          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-semibold text-[#F4ECE0]">
+                                {meta.title}
+                              </span>
+                              <span className="font-num rounded-full bg-[#2B1F18] px-2 py-0.5 text-[11px] font-semibold text-[#F4ECE0]">
                                 {items.length}
                               </span>
+                              {selectedInBucket > 0 && (
+                                <span className="font-num rounded-full bg-[#8EC999]/15 px-2 py-0.5 text-[10px] font-semibold text-[#8EC999]">
+                                  {selectedInBucket} selected
+                                </span>
+                              )}
                             </div>
-                            <p className="text-xs text-slate-400">{meta.subtitle}</p>
+                            <p className={`mt-0.5 text-xs ${meta.badgeCls}`}>{meta.badge}</p>
                           </div>
-                        </div>
+                          {expanded ? (
+                            <ChevronUp className="h-4 w-4 shrink-0 text-[#9A8775]" />
+                          ) : (
+                            <ChevronDown className="h-4 w-4 shrink-0 text-[#9A8775]" />
+                          )}
+                        </button>
 
-                        {selectable && (
-                          <div className="flex items-center gap-2 text-xs">
+                        {selectable && (bucket !== 'dead_or_risky' || expanded) && (
+                          <div className="flex items-center gap-1.5 text-xs">
                             <button
                               type="button"
                               onClick={() => selectAllBucket(bucket, true)}
-                              className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-slate-300 transition hover:bg-white/10 hover:text-white"
+                              className="rounded-lg border border-[#3D2D23] bg-[#19110D] px-2.5 py-1 text-[11px] font-medium text-[#F4ECE0] hover:bg-[#2B1F18]"
                             >
                               Select all
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => selectAllBucket(bucket, false)}
-                              className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-slate-400 transition hover:bg-white/10 hover:text-white"
-                            >
-                              Clear
-                            </button>
+                            {selectedInBucket > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => selectAllBucket(bucket, false)}
+                                className="rounded-lg border border-[#3D2D23] bg-[#221813] px-2.5 py-1 text-[11px] text-[#C8B8A6] hover:bg-[#2B1F18]"
+                              >
+                                Clear
+                              </button>
+                            )}
                           </div>
                         )}
                       </div>
 
-                      <div className="mt-3 divide-y divide-white/[0.06] overflow-hidden rounded-xl border border-white/[0.08] bg-black/25">
-                        {items.slice(0, 40).map((holding) => (
-                          <HoldingRow
-                            key={holding.tokenAccount}
-                            holding={holding}
-                            currency={currency}
-                            fiatRates={activeFiatRates}
-                            privacyMode={privacyMode}
-                            checked={
-                              bucket === 'liquid_dust'
-                                ? selectedSweep.has(holding.tokenAccount)
-                                : selectedReclaim.has(holding.tokenAccount)
-                            }
-                            onToggle={
-                              bucket === 'liquid_dust' && holding.canSweep
-                                ? () => toggleSweep(holding.tokenAccount)
-                                : (bucket === 'empty_rent' || bucket === 'dead_or_risky') &&
-                                    holding.canCloseForRent
-                                  ? () => toggleReclaim(holding.tokenAccount)
-                                  : undefined
-                            }
-                            onInspect={() => onInspectToken(holding.mint)}
-                          />
-                        ))}
-                      </div>
-                      {items.length > 40 && (
-                        <p className="mt-2 text-right text-[11px] text-slate-500">
-                          Showing top 40 of {items.length} accounts in this bucket.
-                        </p>
+                      {/* Account Rows */}
+                      {expanded && (
+                        <div className="divide-y divide-[#34261E] border-t border-[#34261E] bg-[#19110D]/75">
+                          {items.slice(0, bucketShowLimit[bucket]).map((holding) => (
+                            <AccountRow
+                              key={holding.tokenAccount}
+                              holding={holding}
+                              currency={currency}
+                              fiatRates={activeFiatRates}
+                              privacyMode={privacyMode}
+                              checked={
+                                bucket === 'liquid_dust'
+                                  ? selectedSweep.has(holding.tokenAccount)
+                                  : selectedReclaim.has(holding.tokenAccount)
+                              }
+                              onToggle={
+                                bucket === 'liquid_dust' && holding.canSweep
+                                  ? () => toggleSweep(holding.tokenAccount)
+                                  : (bucket === 'empty_rent' || bucket === 'dead_or_risky') &&
+                                      holding.canCloseForRent
+                                    ? () => toggleReclaim(holding.tokenAccount)
+                                    : undefined
+                              }
+                              onInspect={() => onInspectToken(holding.mint)}
+                            />
+                          ))}
+                          {items.length > bucketShowLimit[bucket] && (
+                            <div className="bg-[#1E1510] px-4 py-2.5 text-center">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBucketShowLimit((prev) => ({
+                                    ...prev,
+                                    [bucket]: Math.min(items.length, prev[bucket] + 20),
+                                  }))
+                                }
+                                className="text-xs font-semibold text-[#F4ECE0] hover:text-[#D49B63]"
+                              >
+                                Show more ({items.length - bucketShowLimit[bucket]} remaining)
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       )}
-                    </section>
+                    </div>
                   );
-                }
-              )}
-            </div>
-          )}
+                })}
+              </div>
+            )}
+
+            <p className="flex items-start gap-2 pt-1 text-xs text-[#9A8775]">
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#C8B8A6]" />
+              <span>
+                Closing eligible empty accounts can release their SOL rent. Burn &amp; sweep transactions require your explicit review and signature.
+              </span>
+            </p>
+          </section>
+
+          <div className="pt-1">
+            <CoinGeckoBadge snapshotAt={scan.fetchedAt} />
+          </div>
         </div>
       )}
     </div>
   );
 }
 
-function HoldingRow({
+function AccountRow({
   holding,
   currency,
   fiatRates,
@@ -539,58 +898,64 @@ function HoldingRow({
   onToggle?: () => void;
   onInspect: () => void;
 }) {
+  const [imgError, setImgError] = useState(false);
+  const validImageUrl =
+    holding.imageUrl && !holding.imageUrl.endsWith('/missing.png') && !imgError
+      ? holding.imageUrl
+      : null;
+
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs hover:bg-white/[0.03]">
-      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+    <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs transition hover:bg-[#2B1F18]/75">
+      <div className="flex min-w-0 flex-1 items-center gap-3">
         {onToggle ? (
           <button
             type="button"
             onClick={onToggle}
             aria-label={`Select ${holding.symbol}`}
-            className="shrink-0 text-[#14F195] transition hover:scale-105"
+            aria-pressed={checked}
+            className="shrink-0 text-[#F4ECE0] transition hover:scale-105"
           >
             {checked ? (
               <CheckSquare className="h-4 w-4" />
             ) : (
-              <Square className="h-4 w-4 text-slate-500" />
+              <Square className="h-4 w-4 text-[#756253]" />
             )}
           </button>
         ) : (
-          <div className="h-4 w-4 shrink-0" />
+          <span className="w-4 shrink-0" />
         )}
 
-        {holding.imageUrl ? (
+        {validImageUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={holding.imageUrl}
+            src={validImageUrl}
             alt={holding.symbol}
-            className="h-7 w-7 shrink-0 rounded-lg border border-white/10 object-cover"
+            onError={() => setImgError(true)}
+            className="h-7 w-7 shrink-0 rounded-full border border-[#3D2D23] object-cover"
           />
         ) : (
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.05] text-[10px] font-bold text-slate-300">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#2B1F18] text-[10px] font-bold text-[#F4ECE0]">
             {holding.symbol.replace(/^\$/, '').slice(0, 3)}
           </div>
         )}
 
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-semibold text-white">{holding.symbol}</span>
-            <span className="truncate text-[11px] text-slate-400">{holding.name}</span>
+            <span className="font-semibold text-[#F4ECE0]">{holding.symbol}</span>
+            <span className="truncate text-[11px] text-[#C8B8A6]">{holding.name}</span>
             {holding.program === 'token-2022' && (
-              <span className="rounded bg-violet-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-violet-200">
+              <span className="whitespace-nowrap rounded bg-[#34251C] px-1.5 py-0.5 text-[9px] font-semibold text-[#E7DAC6]">
                 T22
               </span>
             )}
           </div>
-          <div className="truncate text-[11px] text-slate-500">
-            {holding.bucketReason}
-          </div>
+          <div className="truncate text-[11px] text-[#9A8775]">{holding.bucketReason}</div>
         </div>
       </div>
 
       <div className="flex shrink-0 items-center gap-3">
-        <div className="text-right">
-          <div className="font-mono-num font-semibold text-white">
+        <div className="font-num text-right">
+          <div className="font-semibold text-[#F4ECE0]">
             {holding.bucket === 'empty_rent'
               ? privacyMode
                 ? '•••'
@@ -599,7 +964,7 @@ function HoldingRow({
                 ? formatFiat(holding.valueUsd, currency, fiatRates, { privacyMode })
                 : 'Illiquid'}
           </div>
-          <div className="font-mono-num text-[11px] text-slate-400">
+          <div className="text-[11px] text-[#9A8775]">
             {formatTokenAmount(holding.uiAmount, privacyMode)} {holding.symbol}
           </div>
         </div>
@@ -607,11 +972,10 @@ function HoldingRow({
         <button
           type="button"
           onClick={onInspect}
-          title={`Run Ownership X-Ray on ${holding.symbol}`}
-          className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 transition hover:border-[#14F195]/40 hover:bg-[#14F195]/10 hover:text-[#14F195]"
+          title={`Inspect ${holding.symbol} ownership`}
+          className="rounded-lg border border-[#3D2D23] bg-[#221813] px-2.5 py-1.5 text-[11px] font-semibold text-[#F4ECE0] transition hover:border-[#D49B63] hover:bg-[#2B1F18]"
         >
-          <Radar className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">X-Ray</span>
+          Inspect
         </button>
       </div>
     </div>

@@ -54,9 +54,9 @@ export function resetWalletScannerCache(): void {
 }
 
 export function getConfiguredExecutionNetwork(): SolanaNetwork {
-  return process.env.NEXT_PUBLIC_SOLANA_NETWORK?.trim().toLowerCase() === 'mainnet-beta'
-    ? 'mainnet-beta'
-    : 'devnet';
+  return process.env.NEXT_PUBLIC_SOLANA_NETWORK?.trim().toLowerCase() === 'devnet'
+    ? 'devnet'
+    : 'mainnet-beta';
 }
 
 export function getSolanaRpcEndpoint(network: SolanaNetwork): string {
@@ -261,6 +261,7 @@ export function computeWalletScanSummary(
   let reclaimableDeadRentSol = 0;
   let sweepableDustUsd = 0;
   let coreHoldingsUsd = 0;
+  let trappedPaperUsd = 0;
 
   for (const h of holdings) {
     if (h.bucket === 'empty_rent') {
@@ -269,6 +270,9 @@ export function computeWalletScanSummary(
     } else if (h.bucket === 'dead_or_risky') {
       deadOrRiskyCount += 1;
       if (h.canCloseForRent) reclaimableDeadRentSol += h.rentSol;
+      if (h.valueUsd !== null && Number.isFinite(h.valueUsd)) {
+        trappedPaperUsd += h.valueUsd;
+      }
     } else if (h.bucket === 'liquid_dust') {
       liquidDustCount += 1;
       if (h.canSweep && h.valueUsd !== null) sweepableDustUsd += h.valueUsd;
@@ -294,6 +298,7 @@ export function computeWalletScanSummary(
     totalReclaimableUsd,
     sweepableDustUsd,
     coreHoldingsUsd,
+    trappedPaperUsd,
     totalPortfolioUsd,
   };
 }

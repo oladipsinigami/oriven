@@ -1,37 +1,39 @@
 import type { Metadata, Viewport } from 'next';
-import { Inter, JetBrains_Mono } from 'next/font/google';
+import { JetBrains_Mono, Plus_Jakarta_Sans } from 'next/font/google';
 import type { ReactNode } from 'react';
 import { WalletContextProvider } from '@/components/WalletProvider';
 import './globals.css';
 
-const inter = Inter({
+const plusJakartaSans = Plus_Jakarta_Sans({
   subsets: ['latin'],
-  variable: '--font-inter',
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-sans',
   display: 'swap',
 });
 
 const jetbrainsMono = JetBrains_Mono({
   subsets: ['latin'],
-  variable: '--font-jetbrains-mono',
+  weight: ['400', '500', '600'],
+  variable: '--font-mono',
   display: 'swap',
 });
 
 export const metadata: Metadata = {
-  title: 'Oriven — Solana Ownership X-Ray & Wallet Consolidator',
+  title: 'Oriven — Solana Token Intelligence & Wallet Recovery',
   description:
-    'See who actually holds any Solana token, check real DEX liquidity and 30-day holder trends with CoinGecko data, reclaim locked SOL rent, and sweep dust into SOL, USDC, or USDT.',
+    'Inspect Solana token ownership concentration, real DEX liquidity and 30-day holder trends with CoinGecko data, reclaim locked SOL rent, and sweep liquid dust into SOL, USDC, or USDT.',
 };
 
 export const viewport: Viewport = {
-  themeColor: '#05070D',
+  themeColor: '#160F0B',
   width: 'device-width',
   initialScale: 1,
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable} dark`}>
-      <body className="min-h-screen bg-[#05070D] text-slate-50 antialiased selection:bg-[#14F195]/30 selection:text-white">
+    <html lang="en" className={`${plusJakartaSans.variable} ${jetbrainsMono.variable}`}>
+      <body className="min-h-screen bg-[#160F0B] text-[#F4ECE0] antialiased selection:bg-[#F4ECE0]/20 selection:text-[#FAF5EC]">
         <WalletContextProvider>{children}</WalletContextProvider>
       </body>
     </html>

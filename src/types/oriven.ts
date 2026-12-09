@@ -214,7 +214,41 @@ export interface WalletScanSummary {
   totalReclaimableUsd: number;
   sweepableDustUsd: number;
   coreHoldingsUsd: number;
+  trappedPaperUsd?: number;
   totalPortfolioUsd: number;
+}
+
+export type ExitRealityStatus = 'executable' | 'no_route' | 'unavailable';
+
+export interface ExitRealityQuote {
+  mint: string;
+  symbol: string;
+  inputUsd: number;
+  inputTokenAmountUi: number;
+  outputSymbol: 'USDC' | 'SOL';
+  executableOutUsd: number | null;
+  effectiveGapPct: number | null;
+  priceImpactPct: number | null;
+  routeLabels: string[];
+  status: ExitRealityStatus;
+  note: string;
+  fetchedAt: number;
+}
+
+export interface MetaplexCreatorEntry {
+  address: string;
+  verified: boolean;
+  share: number;
+}
+
+export interface TokenCreatorContext {
+  mint: string;
+  updateAuthority: string | null;
+  isMutable: boolean | null;
+  creators: MetaplexCreatorEntry[];
+  primaryAddress: string | null;
+  source: 'metaplex_pda' | 'unavailable';
+  fetchedAt: number;
 }
 
 export interface WalletScanResponse {
