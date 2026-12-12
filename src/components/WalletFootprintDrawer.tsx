@@ -248,9 +248,13 @@ export function WalletFootprintDrawer({
                     </button>
                   ))}
                 </div>
+              ) : scan.summary.totalAccounts === 0 ? (
+                <div className="rounded-xl border border-[#362820] bg-[#19110D] px-3.5 py-3 text-xs leading-relaxed text-[#C8B8A6]">
+                  0 SPL token accounts currently held by this address. This is common for program/PDA authorities, renounced authorities, or emptied wallets — an empty balance does not guarantee clean history or rule out separate burner wallets.
+                </div>
               ) : (
                 <div className="rounded-xl border border-[#362820] bg-[#19110D] px-3.5 py-3 text-xs text-[#C8B8A6]">
-                  No illiquid/dead SPL bags detected in this wallet.
+                  No illiquid/dead SPL bags currently held in this wallet.
                 </div>
               )}
             </div>
@@ -292,7 +296,7 @@ export function WalletFootprintDrawer({
             <div className="flex items-start gap-2 rounded-xl border border-[#362820] bg-[#19110D] px-3.5 py-2.5 text-[11px] leading-relaxed text-[#9A8775]">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#D49B63]" />
               <span>
-                Factual Mainnet balance snapshot. Program vaults, DEX liquidity pools, or exchange hot wallets may naturally hold many tokens; this does not by itself imply a rug or developer control.
+                Current Mainnet holdings snapshot only — not a full historical rug or burner-wallet trace. Program vaults, PDAs, DEX liquidity pools, or exchange hot wallets may hold zero or many tokens unrelated to token creators.
               </span>
             </div>
 

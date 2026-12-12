@@ -193,6 +193,10 @@ export interface WalletTokenHolding {
   uiAmount: number;
   priceUsd: number | null;
   valueUsd: number | null;
+  /** Pool-depth adjusted realizable USD exit value (constant-product AMM estimate). */
+  realizableValueUsd?: number | null;
+  /** Difference between paper spot value and realizable exit value due to thin pool depth. */
+  liquidityHaircutUsd?: number;
   liquidityUsd: number | null;
   volume24hUsd: number | null;
   rentSol: number;
@@ -214,6 +218,14 @@ export interface WalletScanSummary {
   totalReclaimableUsd: number;
   sweepableDustUsd: number;
   coreHoldingsUsd: number;
+  /** Pool-depth adjusted cashable USD for core holdings. */
+  realizableCoreHoldingsUsd?: number;
+  /** Pool-depth adjusted cashable USD for sweepable dust. */
+  realizableSweepableDustUsd?: number;
+  /** SOL + liquidity-adjusted realizable core holdings + realizable sweepable dust. */
+  realizablePortfolioUsd?: number;
+  /** Paper USD lost to thin-pool slippage / unexitable depth across non-dead buckets. */
+  liquidityHaircutUsd?: number;
   trappedPaperUsd?: number;
   totalPortfolioUsd: number;
 }
@@ -241,12 +253,24 @@ export interface MetaplexCreatorEntry {
   share: number;
 }
 
+export type AuthorityAddressKind =
+  | 'wallet'
+  | 'pda'
+  | 'program'
+  | 'program_account'
+  | 'unknown';
+
+export type CreatorPrimaryRole = 'verified_creator' | 'listed_creator' | 'update_authority';
+
 export interface TokenCreatorContext {
   mint: string;
   updateAuthority: string | null;
   isMutable: boolean | null;
   creators: MetaplexCreatorEntry[];
   primaryAddress: string | null;
+  primaryRole?: CreatorPrimaryRole | null;
+  primaryAddressKind?: AuthorityAddressKind;
+  unavailableReason?: 'no_metadata' | 'rpc_error';
   source: 'metaplex_pda' | 'unavailable';
   fetchedAt: number;
 }
@@ -294,4 +318,33 @@ export interface BuiltSweepResult {
   quotedOutAmountUi: number | null;
   priceImpactPct: number | null;
   message: string;
+}
+
+export type ExitRiskTier = 'clean' | 'thin' | 'trap';
+
+export type MarketPulseFeed = 'trending' | 'new';
+
+export interface SolanaPulseToken {
+  mint: string;
+  symbol: string;
+  name: string;
+  imageUrl: string | null;
+  priceUsd: number | null;
+  priceChange24hPct: number | null;
+  liquidityUsd: number | null;
+  volume24hUsd: number | null;
+  fdvUsd: number | null;
+  poolName: string | null;
+  poolCreatedAt: string | null;
+  exitRiskTier: ExitRiskTier;
+  exitRiskLabel: string;
+}
+
+export interface MarketPulseResponse {
+  feed: MarketPulseFeed;
+  tokens: SolanaPulseToken[];
+  fetchedAt: number;
+  stale: boolean;
+  tier: CoinGeckoTier;
+  attribution: CoinGeckoAttribution;
 }

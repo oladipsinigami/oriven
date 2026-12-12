@@ -23,7 +23,8 @@ import {
 import {
   getConfiguredExecutionNetwork,
   getSolanaRpcEndpoint,
-} from '@/lib/wallet-scanner';
+  withSolanaRpcFallback,
+} from '@/lib/solana-rpc';
 import type {
   BuiltReclaimBatch,
   BuiltSweepResult,
@@ -234,7 +235,7 @@ export async function buildReclaimRentTransactions(params: {
   const network = params.network ?? getSolanaNetwork();
   const blockhashInfo =
     params.recentBlockhashOverride ??
-    (await getSolanaConnection(network).getLatestBlockhash('confirmed'));
+    (await withSolanaRpcFallback(network, (conn) => conn.getLatestBlockhash('confirmed')));
 
   const chunks: Array<typeof validatedItems> = [];
   for (let i = 0; i < validatedItems.length; i += MAX_ACCOUNTS_PER_RECLAIM_TX) {

@@ -1,4 +1,5 @@
 import {
+  CORE_STABLE_OR_NATIVE_MINTS,
   KNOWN_MINTS_BY_SYMBOL,
   SWEEP_TARGET_LIST,
   SWEEP_TARGETS,
@@ -11,15 +12,19 @@ import type {
   CorePricesResponse,
   CoreTokenPrice,
   DexActivitySummary,
+  ExitRiskTier,
   FiatCurrency,
   HolderDistributionBands,
   HolderSlice,
   HolderTrendDirection,
   HolderTrendPoint,
   HoneypotStatus,
+  MarketPulseFeed,
+  MarketPulseResponse,
   OhlcvPoint,
   OwnershipVerdict,
   RecentDexTrade,
+  SolanaPulseToken,
   SweepTargetSymbol,
   TokenSearchMatch,
   TokenXRayReport,
@@ -53,6 +58,7 @@ const PRICES_CACHE_TTL_MS = 15_000;
 const SEARCH_CACHE_TTL_MS = 15_000;
 const MULTI_TOKEN_CACHE_TTL_MS = 15_000;
 const XRAY_CACHE_TTL_MS = 30_000;
+const MARKET_PULSE_CACHE_TTL_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 10_000;
 const MULTI_TOKEN_CHUNK_SIZE = 30;
 const MULTI_TOKEN_CONCURRENCY = 8;
@@ -92,6 +98,8 @@ const inFlightSearchPromises = new Map<string, Promise<TokenSearchMatch[]>>();
 const multiTokenCache = new Map<string, MultiTokenMarketData>();
 const xrayCache = new Map<string, TokenXRayReport>();
 const inFlightXrayPromises = new Map<string, Promise<TokenXRayReport>>();
+const marketPulseCache = new Map<string, MarketPulseResponse>();
+const inFlightPulsePromises = new Map<string, Promise<MarketPulseResponse>>();
 
 /**
  * Auto-detect CoinGecko tier from environment variables.
@@ -131,6 +139,8 @@ export function resetOrivenCoinGeckoCaches(): void {
   multiTokenCache.clear();
   xrayCache.clear();
   inFlightXrayPromises.clear();
+  marketPulseCache.clear();
+  inFlightPulsePromises.clear();
 }
 
 function buildOnchainUrl(config: CoinGeckoConfig, path: string): string {
@@ -1521,6 +1531,208 @@ export async function getTokenOwnershipXRay(
   })();
 
   inFlightXrayPromises.set(cacheKey, promise);
+  return promise;
+}
+
+export function classifyPoolExitRisk(liquidityUsd: number | null): {
+  tier: ExitRiskTier;
+  label: string;
+} {
+  if (liquidityUsd !== null && liquidityUsd >= 100_000) {
+    return { tier: 'clean', label: 'Clean exit' };
+  }
+  if (liquidityUsd !== null && liquidityUsd >= 15_000) {
+    return { tier: 'thin', label: 'Thin pool' };
+  }
+  return { tier: 'trap', label: 'High risk' };
+}
+
+interface RawPulsePoolItem {
+  attributes?: {
+    name?: unknown;
+    base_token_price_usd?: unknown;
+    reserve_in_usd?: unknown;
+    fdv_usd?: unknown;
+    pool_created_at?: unknown;
+    price_change_percentage?: { h24?: unknown };
+    volume_usd?: { h24?: unknown };
+  };
+  relationships?: {
+    base_token?: { data?: { id?: unknown } };
+  };
+}
+
+interface RawPulsePoolResponse {
+  data?: RawPulsePoolItem[];
+  included?: RawSearchIncludedToken[];
+}
+
+function sanitizePulseImageUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.endsWith('/missing.png')) return null;
+  return trimmed;
+}
+
+async function fetchSolanaMarketPulseFromUpstream(
+  feed: MarketPulseFeed,
+  config: CoinGeckoConfig
+): Promise<MarketPulseResponse> {
+  const endpoint =
+    feed === 'new'
+      ? '/networks/solana/new_pools?include=base_token'
+      : '/networks/solana/trending_pools?include=base_token';
+  const url = buildOnchainUrl(config, endpoint);
+  const response = await fetchJsonWithTimeout(url, config.headers);
+
+  if (!response.ok) {
+    throw new Error(
+      `CoinGecko Solana ${feed} pools failed with HTTP ${response.status} ${response.statusText}`.trim()
+    );
+  }
+
+  const payload = (await response.json()) as RawPulsePoolResponse | null;
+  if (!payload || typeof payload !== 'object') {
+    throw new Error('CoinGecko Solana pulse returned invalid JSON payload.');
+  }
+
+  const includedById = new Map<string, RawSearchIncludedToken>();
+  const includedByMint = new Map<string, RawSearchIncludedToken>();
+
+  if (Array.isArray(payload.included)) {
+    for (const item of payload.included) {
+      if (!item || item.type !== 'token') continue;
+      if (typeof item.id === 'string' && item.id.trim()) {
+        includedById.set(item.id.trim(), item);
+      }
+      const incMint =
+        (typeof item.attributes?.address === 'string' && item.attributes.address.trim()) ||
+        stripSolanaPrefix(item.id);
+      if (SOLANA_BASE58_REGEX.test(incMint)) {
+        includedByMint.set(incMint, item);
+      }
+    }
+  }
+
+  const byMint = new Map<string, SolanaPulseToken>();
+
+  if (Array.isArray(payload.data)) {
+    for (const pool of payload.data) {
+      if (!pool || typeof pool !== 'object') continue;
+      const rawBaseId = pool.relationships?.base_token?.data?.id;
+      const mint = stripSolanaPrefix(rawBaseId);
+      if (!SOLANA_BASE58_REGEX.test(mint)) continue;
+      if (CORE_STABLE_OR_NATIVE_MINTS.has(mint)) continue;
+
+      const incToken =
+        (typeof rawBaseId === 'string' ? includedById.get(rawBaseId.trim()) : undefined) ??
+        includedByMint.get(mint);
+
+      const poolName =
+        typeof pool.attributes?.name === 'string' && pool.attributes.name.trim()
+          ? pool.attributes.name.trim()
+          : null;
+      const incSymbol =
+        typeof incToken?.attributes?.symbol === 'string' ? incToken.attributes.symbol.trim() : '';
+      const incName =
+        typeof incToken?.attributes?.name === 'string' ? incToken.attributes.name.trim() : '';
+      const poolSymbol = poolName ? poolName.split('/')[0]?.trim() ?? '' : '';
+
+      const known = findKnownTokenByMint(mint);
+      const symbol = incSymbol || known?.symbol || poolSymbol || mint.slice(0, 6);
+      const name = incName || known?.name || symbol;
+
+      const priceUsd =
+        parseFiniteNumber(pool.attributes?.base_token_price_usd) ??
+        parseFiniteNumber(incToken?.attributes?.price_usd);
+      const priceChange24hPct = parseFiniteNumber(
+        pool.attributes?.price_change_percentage?.h24
+      );
+      const liquidityUsd = parseFiniteNumber(pool.attributes?.reserve_in_usd);
+      const volume24hUsd = parseFiniteNumber(pool.attributes?.volume_usd?.h24);
+      const fdvUsd = parseFiniteNumber(pool.attributes?.fdv_usd);
+      const poolCreatedAt =
+        typeof pool.attributes?.pool_created_at === 'string' &&
+        pool.attributes.pool_created_at.trim()
+          ? pool.attributes.pool_created_at.trim()
+          : null;
+      const imageUrl = sanitizePulseImageUrl(incToken?.attributes?.image_url);
+      const risk = classifyPoolExitRisk(liquidityUsd);
+
+      const candidate: SolanaPulseToken = {
+        mint,
+        symbol,
+        name,
+        imageUrl,
+        priceUsd,
+        priceChange24hPct,
+        liquidityUsd,
+        volume24hUsd,
+        fdvUsd,
+        poolName,
+        poolCreatedAt,
+        exitRiskTier: risk.tier,
+        exitRiskLabel: risk.label,
+      };
+
+      const prev = byMint.get(mint);
+      if (!prev || (candidate.liquidityUsd ?? -1) > (prev.liquidityUsd ?? -1)) {
+        byMint.set(mint, candidate);
+      }
+    }
+  }
+
+  const result: MarketPulseResponse = {
+    feed,
+    tokens: Array.from(byMint.values()).slice(0, 8),
+    fetchedAt: Date.now(),
+    stale: false,
+    tier: config.tier,
+    attribution: { ...COINGECKO_ATTRIBUTION },
+  };
+
+  marketPulseCache.set(`${config.tier}:${feed}`, result);
+  return result;
+}
+
+/**
+ * Fetch live trending or newly created Solana pools from CoinGecko Onchain API
+ * with 60s single-flight cache and stale fallback.
+ */
+export async function getSolanaMarketPulse(
+  feed: MarketPulseFeed = 'trending',
+  options?: { forceRefresh?: boolean }
+): Promise<MarketPulseResponse> {
+  const config = getCoinGeckoConfig();
+  const cacheKey = `${config.tier}:${feed}`;
+  const cached = marketPulseCache.get(cacheKey);
+
+  if (!options?.forceRefresh && cached && Date.now() - cached.fetchedAt < MARKET_PULSE_CACHE_TTL_MS) {
+    return cached;
+  }
+
+  const existing = inFlightPulsePromises.get(cacheKey);
+  if (existing) {
+    return existing;
+  }
+
+  const promise = (async () => {
+    try {
+      return await fetchSolanaMarketPulseFromUpstream(feed, config);
+    } catch (err) {
+      if (cached) {
+        return {
+          ...cached,
+          stale: true,
+        };
+      }
+      throw err;
+    } finally {
+      inFlightPulsePromises.delete(cacheKey);
+    }
+  })();
+
+  inFlightPulsePromises.set(cacheKey, promise);
   return promise;
 }
 

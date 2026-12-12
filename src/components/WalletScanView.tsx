@@ -8,20 +8,21 @@ import {
   Check,
   CheckSquare,
   ChevronDown,
-  ChevronLeft,
   ChevronUp,
   Copy,
   Info,
   Loader2,
-  MoreHorizontal,
   RefreshCw,
   Search,
+  Share2,
   Square,
   Wallet,
 } from 'lucide-react';
 import { CoinGeckoBadge } from '@/components/CoinGeckoBadge';
 import { ConsolidatePanel, type ReviewMode } from '@/components/ConsolidatePanel';
 import { SolanaMark } from '@/components/OrivenLogo';
+import { RealityCardModal } from '@/components/RealityCardModal';
+import { ConnectWalletButton } from '@/components/WalletProvider';
 import { formatFiat, formatTokenAmount, shortAddress } from '@/lib/format';
 import { SAMPLE_DEMO_WALLET, SWEEP_TARGET_LIST } from '@/lib/solana-constants';
 import type {
@@ -82,8 +83,8 @@ export function WalletScanView({
   privacyMode,
   externalAddress = null,
   onInspectToken,
-  onBackToExplore,
-  onOpenSettings,
+  onBackToExplore: _onBackToExplore,
+  onOpenSettings: _onOpenSettings,
 }: WalletScanViewProps) {
   const { publicKey, connected } = useWallet();
 
@@ -115,6 +116,7 @@ export function WalletScanView({
   });
 
   const [reviewModal, setReviewModal] = useState<ReviewMode | null>(null);
+  const [realityCardOpen, setRealityCardOpen] = useState(false);
   const [copiedAddr, setCopiedAddr] = useState(false);
   const [showRentInfo, setShowRentInfo] = useState(false);
 
@@ -312,41 +314,21 @@ export function WalletScanView({
 
   return (
     <div className="space-y-5">
-      {/* Contextual Mobile Top Bar */}
-      <div className="flex items-center justify-between gap-2 border-b border-[#34261E] pb-3 md:hidden">
-        <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={onBackToExplore}
-            aria-label="Back to Explore"
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#3D2D23] bg-[#221813] text-[#F4ECE0] transition hover:bg-[#2F221A]"
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </button>
-          <span aria-hidden="true" className="h-4 w-px bg-[#3D2D23]" />
-          <span className="text-sm font-semibold text-[#F4ECE0]">Wallet audit</span>
-        </div>
-
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          aria-label="Wallet and currency settings"
-          className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#3D2D23] bg-[#221813] text-[#C8B8A6] transition hover:bg-[#2F221A] hover:text-[#F4ECE0]"
-        >
-          <MoreHorizontal className="h-4 w-4" />
-        </button>
-      </div>
-
-      {/* Explicit Network & Ownership Context + Compact Audit Bar */}
+      {/* Explicit Page Title, Network & Ownership Context + Compact Audit Bar */}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="inline-flex items-center gap-2 text-xs font-medium text-[#C8B8A6]">
-            <SolanaMark className="h-3.5 w-3.5 text-[#D49B63]" />
-            <span>{scanNetwork === 'mainnet-beta' ? 'Mainnet' : 'Devnet'}</span>
-            <span aria-hidden="true" className="text-[#594639]">
-              ·
-            </span>
-            <span>{isOwnConnectedWallet ? 'Connected wallet' : 'Read-only'}</span>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-lg font-bold tracking-tight text-[#F4ECE0] sm:text-xl">
+              Wallet Audit
+            </h1>
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-[#372920] bg-[#19110D] px-2.5 py-1 text-xs font-medium text-[#C8B8A6]">
+              <SolanaMark className="h-3.5 w-3.5 text-[#D49B63]" />
+              <span>{scanNetwork === 'mainnet-beta' ? 'Mainnet' : 'Devnet'}</span>
+              <span aria-hidden="true" className="text-[#594639]">
+                ·
+              </span>
+              <span>{isOwnConnectedWallet ? 'Connected wallet' : 'Read-only'}</span>
+            </div>
           </div>
 
           <div
@@ -419,25 +401,65 @@ export function WalletScanView({
         </form>
       </div>
 
-      {/* Empty Unscanned Entry State */}
+      {/* Empty Unscanned Entry State — 3-Step Beginner Guide */}
       {!activeAddress && !loading && (
-        <section className="surface-card rounded-2xl p-6 text-center sm:p-8">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#2B1F18] text-[#F4ECE0]">
-            <Wallet className="h-5 w-5" />
+        <section className="surface-card rounded-2xl p-6 sm:p-8">
+          <div className="text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#2B1F18] text-[#F4ECE0]">
+              <Wallet className="h-5 w-5" />
+            </div>
+            <h2 className="mt-3 text-base font-semibold text-[#F4ECE0] sm:text-lg">
+              Check any wallet for stuck SOL &amp; dead coins
+            </h2>
+            <p className="mx-auto mt-1.5 max-w-lg text-xs leading-relaxed text-[#C8B8A6] sm:text-sm">
+              Every Solana coin you ever held locks ~0.002 SOL in account rent. Paste any address above or connect a wallet to see what&apos;s cashable vs. trapped.
+            </p>
           </div>
-          <h2 className="mt-3 text-base font-semibold text-[#F4ECE0]">
-            Audit locked SOL rent and liquid dust
-          </h2>
-          <p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-[#C8B8A6] sm:text-sm">
-            Every SPL token account you have interacted with holds ~0.00204 SOL in rent reserve. Connect your wallet or paste any public Solana address for a read-only breakdown.
-          </p>
-          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+
+          <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="rounded-xl border border-[#362820] bg-[#19110D] p-3.5">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#F4ECE0]">
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#2B1F18] text-[11px] font-bold text-[#D49B63]">
+                  1
+                </span>
+                <span>Safe read-only scan</span>
+              </div>
+              <p className="mt-1 text-[11px] leading-relaxed text-[#A89582]">
+                Pasting an address never touches funds or asks for any signature.
+              </p>
+            </div>
+            <div className="rounded-xl border border-[#362820] bg-[#19110D] p-3.5">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#F4ECE0]">
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#2B1F18] text-[11px] font-bold text-[#D49B63]">
+                  2
+                </span>
+                <span>Spot stuck SOL &amp; dead bags</span>
+              </div>
+              <p className="mt-1 text-[11px] leading-relaxed text-[#A89582]">
+                Separates real cashable tokens from illiquid bags and empty rent accounts.
+              </p>
+            </div>
+            <div className="rounded-xl border border-[#362820] bg-[#19110D] p-3.5">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#F4ECE0]">
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#2B1F18] text-[11px] font-bold text-[#D49B63]">
+                  3
+                </span>
+                <span>Claim SOL back safely</span>
+              </div>
+              <p className="mt-1 text-[11px] leading-relaxed text-[#A89582]">
+                Connect Phantom or Solflare only if you choose to reclaim rent or sweep dust.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+            <ConnectWalletButton />
             <button
               type="button"
               onClick={handleLoadSampleAudit}
               className="rounded-xl bg-[#F4ECE0] px-4 py-2.5 text-xs font-semibold text-[#1C130E] transition hover:bg-[#E7DAC6]"
             >
-              Load Sample Mainnet Audit
+              Try Example Wallet
             </button>
           </div>
         </section>
@@ -540,6 +562,14 @@ export function WalletScanView({
               </div>
               <button
                 type="button"
+                onClick={() => setRealityCardOpen(true)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#D49B63]/45 bg-[#2C1F17] px-2.5 text-xs font-semibold text-[#F4ECE0] transition hover:border-[#D49B63] hover:bg-[#38271D]"
+              >
+                <Share2 className="h-3.5 w-3.5 text-[#D49B63]" />
+                <span className="hidden sm:inline">Reality Card</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setRefreshTick((t) => t + 1)}
                 aria-label="Rescan wallet"
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#3D2D23] bg-[#19110D] text-[#C8B8A6] transition hover:bg-[#2B1F18] hover:text-[#F4ECE0]"
@@ -549,8 +579,8 @@ export function WalletScanView({
             </div>
           </div>
 
-          {/* Focal Roasted Chocolate Rent Card + Liquid Dust Card */}
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.2fr_1fr]">
+          {/* Focal Roasted Chocolate Rent Card + Paper vs Real Cash-Out Centerpiece */}
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.1fr_1.2fr]">
             {/* Left/Top: Estimated Reclaimable Rent Card with Touch of Cream CTA */}
             <section className="surface-chocolate flex flex-col justify-between rounded-2xl p-5 sm:p-6">
               <div className="flex items-start justify-between gap-3">
@@ -625,89 +655,175 @@ export function WalletScanView({
               </div>
             </section>
 
-            {/* Right: Paper Value vs. Cashable Reality & Sweepable Dust */}
-            <section className="surface-card flex flex-col justify-between rounded-2xl p-5">
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-[#C8B8A6]">
-                    Cashable reality vs. trapped bags
-                  </span>
-                  <div className="inline-flex rounded-lg border border-[#362820] bg-[#19110D] p-0.5">
-                    {SWEEP_TARGET_LIST.map((target) => {
-                      const active = targetSymbol === target.symbol;
-                      return (
-                        <button
-                          key={target.symbol}
-                          type="button"
-                          onClick={() => setTargetSymbol(target.symbol)}
-                          className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
-                            active
-                              ? 'bg-[#F4ECE0] text-[#1C130E]'
-                              : 'text-[#A89582] hover:text-[#F4ECE0]'
-                          }`}
-                        >
-                          {target.symbol}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+            {/* Right: Dramatic Paper Value vs. Real Cash-Out Reality Card */}
+            {(() => {
+              const realizablePortfolio =
+                scan.summary.realizablePortfolioUsd ?? scan.summary.totalPortfolioUsd;
+              const cashableUsd = realizablePortfolio + scan.summary.totalReclaimableUsd;
+              const trappedUsd = scan.summary.trappedPaperUsd ?? 0;
+              const haircutUsd = scan.summary.liquidityHaircutUsd ?? 0;
+              const unexitableUsd = trappedUsd + haircutUsd;
+              const paperUsd = cashableUsd + unexitableUsd;
+              const cashablePct =
+                paperUsd > 0 ? Math.min(100, Math.max(0, (cashableUsd / paperUsd) * 100)) : 100;
+              const realizableDustUsd =
+                scan.summary.realizableSweepableDustUsd ?? scan.summary.sweepableDustUsd;
 
-                <div className="font-num mt-2 text-2xl font-bold text-[#F4ECE0]">
-                  {formatFiat(
-                    scan.summary.totalPortfolioUsd + scan.summary.totalReclaimableUsd,
-                    currency,
-                    activeFiatRates,
-                    { compact: true, privacyMode }
-                  )}
-                </div>
-                <p className="mt-0.5 text-xs text-[#C8B8A6]">
-                  Cashable SOL, liquid holdings &amp; rent ·{' '}
-                  <strong className="font-num font-semibold text-[#F4ECE0]">
-                    {formatFiat(scan.summary.sweepableDustUsd, currency, activeFiatRates, {
-                      privacyMode,
-                    })}
-                  </strong>{' '}
-                  in {scan.summary.liquidDustCount} sweepable dust token
-                  {scan.summary.liquidDustCount === 1 ? '' : 's'} →{' '}
-                  <strong className="font-semibold text-[#F4ECE0]">{targetSymbol}</strong>
-                </p>
-              </div>
+              return (
+                <section className="surface-luxury flex flex-col justify-between rounded-2xl p-5 sm:p-6">
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#E7DAC6]">
+                        Real cash-out vs. paper value
+                      </span>
+                      <div className="inline-flex rounded-lg border border-[#3D2D23] bg-[#160F0B] p-0.5">
+                        {SWEEP_TARGET_LIST.map((target) => {
+                          const active = targetSymbol === target.symbol;
+                          return (
+                            <button
+                              key={target.symbol}
+                              type="button"
+                              onClick={() => setTargetSymbol(target.symbol)}
+                              className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
+                                active
+                                  ? 'bg-[#F4ECE0] text-[#1C130E]'
+                                  : 'text-[#A89582] hover:text-[#F4ECE0]'
+                              }`}
+                            >
+                              {target.symbol}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
 
-              <div className="mt-4 grid grid-cols-3 gap-2 border-t border-[#34261E] pt-3.5 text-xs">
-                <div>
-                  <div className="text-[11px] text-[#9A8775]">Total accounts</div>
-                  <div className="font-num font-semibold text-[#F4ECE0]">
-                    {scan.summary.totalAccounts}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[11px] text-[#9A8775]">Liquid dust</div>
-                  <div className="font-num font-semibold text-[#8EC999]">
-                    {scan.summary.liquidDustCount} bags
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[11px] text-[#9A8775]">Trapped / illiquid</div>
-                  <div className="font-num font-semibold text-[#E5B869]">
-                    {scan.summary.deadOrRiskyCount} bags
-                  </div>
-                </div>
-              </div>
+                    <div className="mt-3 grid grid-cols-2 gap-3">
+                      <div className="rounded-xl border border-[#3A2B22] bg-[#160F0B]/90 p-3">
+                        <div className="text-[11px] text-[#9A8775]">Paper balance</div>
+                        <div className="font-num mt-0.5 text-xl font-bold text-[#D6C5B3]">
+                          {formatFiat(paperUsd, currency, activeFiatRates, {
+                            compact: true,
+                            privacyMode,
+                          })}
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-[#8EC999]/35 bg-[#160F0B]/90 p-3">
+                        <div className="text-[11px] text-[#C8B8A6]">Real cashable</div>
+                        <div className="font-num mt-0.5 text-xl font-bold text-[#8EC999]">
+                          {formatFiat(cashableUsd, currency, activeFiatRates, {
+                            compact: true,
+                            privacyMode,
+                          })}
+                        </div>
+                      </div>
+                    </div>
 
-              {selectedSweepHoldings.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setReviewModal('sweep')}
-                  className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl border border-[#F4ECE0]/45 bg-[#2B1F18] px-4 py-2.5 text-xs font-semibold text-[#F4ECE0] transition hover:bg-[#382920]"
-                >
-                  <span>
-                    Review sweep ({selectedSweepHoldings.length} → {targetSymbol})
-                  </span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </section>
+                    <div className="mt-3.5 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="text-[#C8B8A6]">
+                          <strong className="font-num text-[#FAF5EC]">{cashablePct.toFixed(0)}%</strong>{' '}
+                          actually cashable
+                        </span>
+                        <span className="font-num text-[#E88D7F]">
+                          {haircutUsd > 0.01 && trappedUsd > 0.01
+                            ? `${formatFiat(unexitableUsd, currency, activeFiatRates, {
+                                compact: true,
+                                privacyMode,
+                              })} trapped + slippage`
+                            : haircutUsd > 0.01
+                              ? `-${formatFiat(haircutUsd, currency, activeFiatRates, {
+                                  compact: true,
+                                  privacyMode,
+                                })} pool slippage est.`
+                              : `${formatFiat(trappedUsd, currency, activeFiatRates, {
+                                  compact: true,
+                                  privacyMode,
+                                })} trapped`}
+                        </span>
+                      </div>
+                      <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-[#E88D7F]/30">
+                        <div
+                          className="h-full bg-[#8EC999] transition-all"
+                          style={{ width: `${cashablePct}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    {haircutUsd > 0.01 && (
+                      <div className="mt-2.5 flex items-start gap-1.5 rounded-xl border border-[#E5B869]/30 bg-[#2C2014] px-3 py-2 text-[11px] leading-relaxed text-[#F1CF8E]">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#E5B869]" />
+                        <span>
+                          Includes{' '}
+                          <strong className="font-num font-semibold text-[#FAF5EC]">
+                            -
+                            {formatFiat(haircutUsd, currency, activeFiatRates, {
+                              compact: true,
+                              privacyMode,
+                            })}
+                          </strong>{' '}
+                          est. AMM pool-depth slippage haircut on bags large vs. pool reserves.
+                        </span>
+                      </div>
+                    )}
+
+                    <p className="mt-2.5 text-xs text-[#C8B8A6]">
+                      <strong className="font-num font-semibold text-[#F4ECE0]">
+                        {formatFiat(realizableDustUsd, currency, activeFiatRates, {
+                          privacyMode,
+                        })}
+                      </strong>{' '}
+                      in {scan.summary.liquidDustCount} sweepable token
+                      {scan.summary.liquidDustCount === 1 ? '' : 's'} →{' '}
+                      <strong className="font-semibold text-[#F4ECE0]">{targetSymbol}</strong>
+                    </p>
+                  </div>
+
+                  <div className="mt-4 grid grid-cols-3 gap-2 border-t border-white/10 pt-3.5 text-xs">
+                    <div>
+                      <div className="text-[11px] text-[#9A8775]">Total accounts</div>
+                      <div className="font-num font-semibold text-[#F4ECE0]">
+                        {scan.summary.totalAccounts}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-[#9A8775]">Liquid dust</div>
+                      <div className="font-num font-semibold text-[#8EC999]">
+                        {scan.summary.liquidDustCount} bags
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-[#9A8775]">Trapped / illiquid</div>
+                      <div className="font-num font-semibold text-[#E5B869]">
+                        {scan.summary.deadOrRiskyCount} bags
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap items-center gap-2">
+                    {selectedSweepHoldings.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setReviewModal('sweep')}
+                        className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-[#F4ECE0]/45 bg-[#2B1F18] px-4 py-2.5 text-xs font-semibold text-[#F4ECE0] transition hover:bg-[#382920]"
+                      >
+                        <span>
+                          Review sweep ({selectedSweepHoldings.length} → {targetSymbol})
+                        </span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setRealityCardOpen(true)}
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#D49B63]/45 bg-[#19110D] px-3.5 py-2.5 text-xs font-semibold text-[#F4ECE0] transition hover:border-[#D49B63] hover:bg-[#221813]"
+                    >
+                      <Share2 className="h-3.5 w-3.5 text-[#D49B63]" />
+                      <span>Share Reality Card</span>
+                    </button>
+                  </div>
+                </section>
+              );
+            })()}
           </div>
 
           {/* Pre-signature Review Sheet & Confirmed Tx Log */}
@@ -877,6 +993,24 @@ export function WalletScanView({
           </div>
         </div>
       )}
+
+      {/* Shareable Oriven Reality Card (Wallet Receipt) */}
+      <RealityCardModal
+        open={realityCardOpen}
+        onClose={() => setRealityCardOpen(false)}
+        payload={
+          scan
+            ? {
+                kind: 'wallet',
+                scan,
+                targetSymbol,
+              }
+            : null
+        }
+        currency={currency}
+        fiatRates={activeFiatRates}
+        privacyMode={privacyMode}
+      />
     </div>
   );
 }
@@ -903,6 +1037,11 @@ function AccountRow({
     holding.imageUrl && !holding.imageUrl.endsWith('/missing.png') && !imgError
       ? holding.imageUrl
       : null;
+
+  const hasLiquidityHaircut =
+    (holding.liquidityHaircutUsd ?? 0) > 0.01 &&
+    holding.realizableValueUsd !== undefined &&
+    holding.realizableValueUsd !== null;
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs transition hover:bg-[#2B1F18]/75">
@@ -948,6 +1087,11 @@ function AccountRow({
                 T22
               </span>
             )}
+            {hasLiquidityHaircut && (
+              <span className="whitespace-nowrap rounded bg-[#E5B869]/15 px-1.5 py-0.5 text-[9px] font-semibold text-[#E5B869]">
+                Thin exit
+              </span>
+            )}
           </div>
           <div className="truncate text-[11px] text-[#9A8775]">{holding.bucketReason}</div>
         </div>
@@ -960,12 +1104,22 @@ function AccountRow({
               ? privacyMode
                 ? '•••'
                 : `+${holding.rentSol.toFixed(5)} SOL`
-              : holding.valueUsd !== null
-                ? formatFiat(holding.valueUsd, currency, fiatRates, { privacyMode })
-                : 'Illiquid'}
+              : hasLiquidityHaircut
+                ? formatFiat(holding.realizableValueUsd!, currency, fiatRates, { privacyMode })
+                : holding.valueUsd !== null
+                  ? formatFiat(holding.valueUsd, currency, fiatRates, { privacyMode })
+                  : 'Illiquid'}
           </div>
           <div className="text-[11px] text-[#9A8775]">
-            {formatTokenAmount(holding.uiAmount, privacyMode)} {holding.symbol}
+            {hasLiquidityHaircut && holding.valueUsd !== null ? (
+              <span className="text-[#E5B869]">
+                est. exit (spot {formatFiat(holding.valueUsd, currency, fiatRates, { compact: true, privacyMode })})
+              </span>
+            ) : (
+              <>
+                {formatTokenAmount(holding.uiAmount, privacyMode)} {holding.symbol}
+              </>
+            )}
           </div>
         </div>
 

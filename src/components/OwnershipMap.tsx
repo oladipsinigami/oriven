@@ -164,72 +164,109 @@ export function OwnershipMap({
         </div>
       )}
 
-      {/* Onchain Authority & Creator Footprint Strip */}
+      {/* Onchain Authority & Holdings Strip */}
       <div className="mt-4 rounded-xl border border-[#362820] bg-[#19110D] p-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="font-semibold text-[#F4ECE0]">Onchain metadata authority</span>
-              {creatorContext?.source === 'metaplex_pda' && (
-                <span
-                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                    creatorContext.isMutable
-                      ? 'bg-[#E5B869]/15 text-[#E5B869]'
-                      : 'bg-[#8EC999]/15 text-[#8EC999]'
-                  }`}
-                >
-                  {creatorContext.isMutable ? 'Mutable' : 'Immutable'}
-                </span>
-              )}
-            </div>
-            {creatorContext?.source === 'metaplex_pda' && creatorContext.primaryAddress ? (
-              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#C8B8A6]">
-                <a
-                  href={`https://solscan.io/account/${creatorContext.primaryAddress}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-mono-code inline-flex items-center gap-1 text-[#F4ECE0] hover:text-[#D49B63]"
-                >
-                  {shortAddress(creatorContext.primaryAddress, 6, 6)}
-                  <ExternalLink className="h-3 w-3 text-[#9A8775]" />
-                </a>
-                {creatorContext.updateAuthority &&
-                  creatorContext.updateAuthority !== creatorContext.primaryAddress && (
-                    <span className="text-[11px] text-[#9A8775]">
-                      Authority: {shortAddress(creatorContext.updateAuthority, 4, 4)}
+        {(() => {
+          const isContractAuthority =
+            creatorContext?.primaryAddressKind === 'pda' ||
+            creatorContext?.primaryAddressKind === 'program' ||
+            creatorContext?.primaryAddressKind === 'program_account';
+
+          const authorityHeading =
+            creatorContext?.primaryRole === 'verified_creator'
+              ? 'Verified Metaplex creator'
+              : creatorContext?.primaryRole === 'listed_creator'
+                ? 'Listed Metaplex creator'
+                : 'Onchain metadata authority';
+
+          const roleLabelForDrawer =
+            isContractAuthority
+              ? 'Metadata Authority (Program / PDA)'
+              : creatorContext?.primaryRole === 'verified_creator'
+                ? 'Verified Creator'
+                : creatorContext?.primaryRole === 'listed_creator'
+                  ? 'Listed Creator'
+                  : 'Metadata Update Authority';
+
+          return (
+            <div className="flex flex-wrap items-start justify-between gap-2.5">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-semibold text-[#F4ECE0]">{authorityHeading}</span>
+                  {creatorContext?.source === 'metaplex_pda' && (
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                        creatorContext.isMutable
+                          ? 'bg-[#E5B869]/15 text-[#E5B869]'
+                          : 'bg-[#8EC999]/15 text-[#8EC999]'
+                      }`}
+                    >
+                      {creatorContext.isMutable ? 'Mutable' : 'Immutable'}
                     </span>
                   )}
-              </div>
-            ) : (
-              <p className="mt-1 text-[11px] text-[#9A8775]">
-                {creatorContext
-                  ? 'No Metaplex metadata PDA found for this mint (or RPC unavailable).'
-                  : 'Checking Metaplex metadata PDA…'}
-              </p>
-            )}
-          </div>
+                  {creatorContext?.source === 'metaplex_pda' && isContractAuthority && (
+                    <span className="rounded bg-[#34251C] px-1.5 py-0.5 text-[10px] font-semibold text-[#D49B63]">
+                      {creatorContext.primaryAddressKind === 'pda'
+                        ? 'Program PDA'
+                        : creatorContext.primaryAddressKind === 'program'
+                          ? 'Program / System'
+                          : 'Program Account'}
+                    </span>
+                  )}
+                </div>
 
-          {creatorContext?.source === 'metaplex_pda' &&
-            creatorContext.primaryAddress &&
-            onInspectFootprint && (
-              <button
-                type="button"
-                onClick={() =>
-                  onInspectFootprint(
-                    creatorContext.primaryAddress!,
-                    creatorContext.creators.some(
-                      (c) => c.address === creatorContext.primaryAddress
-                    )
-                      ? 'Onchain Creator'
-                      : 'Update Authority'
-                  )
-                }
-                className="shrink-0 rounded-lg border border-[#3D2D23] bg-[#221813] px-3 py-1.5 text-[11px] font-semibold text-[#F4ECE0] transition hover:border-[#D49B63] hover:bg-[#2B1F18]"
-              >
-                Inspect footprint
-              </button>
-            )}
-        </div>
+                {creatorContext?.source === 'metaplex_pda' && creatorContext.primaryAddress ? (
+                  <>
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#C8B8A6]">
+                      <a
+                        href={`https://solscan.io/account/${creatorContext.primaryAddress}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-mono-code inline-flex items-center gap-1 text-[#F4ECE0] hover:text-[#D49B63]"
+                      >
+                        {shortAddress(creatorContext.primaryAddress, 6, 6)}
+                        <ExternalLink className="h-3 w-3 text-[#9A8775]" />
+                      </a>
+                      {creatorContext.updateAuthority &&
+                        creatorContext.updateAuthority !== creatorContext.primaryAddress && (
+                          <span className="text-[11px] text-[#9A8775]">
+                            Update auth: {shortAddress(creatorContext.updateAuthority, 4, 4)}
+                          </span>
+                        )}
+                    </div>
+                    <p className="mt-1.5 text-[11px] leading-relaxed text-[#9A8775]">
+                      {isContractAuthority
+                        ? 'This address is a Solana program/PDA (often a launchpad or renounced authority), not a personal dev wallet. Inspecting it shows current SPL holdings only, not historical burner-wallet deployments.'
+                        : 'Inspects current SPL holdings of this authority address only — not a full historical trace of separate burner wallets.'}
+                    </p>
+                  </>
+                ) : (
+                  <p className="mt-1 text-[11px] leading-relaxed text-[#9A8775]">
+                    {creatorContext
+                      ? creatorContext.unavailableReason === 'rpc_error'
+                        ? 'Mainnet RPC temporarily unavailable — could not verify Metaplex metadata authority.'
+                        : 'No Metaplex Token Metadata PDA found for this mint (common for Token-2022 or legacy SPL mints).'
+                      : 'Checking Metaplex metadata PDA…'}
+                  </p>
+                )}
+              </div>
+
+              {creatorContext?.source === 'metaplex_pda' &&
+                creatorContext.primaryAddress &&
+                onInspectFootprint && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onInspectFootprint(creatorContext.primaryAddress!, roleLabelForDrawer)
+                    }
+                    className="shrink-0 rounded-lg border border-[#3D2D23] bg-[#221813] px-3 py-1.5 text-[11px] font-semibold text-[#F4ECE0] transition hover:border-[#D49B63] hover:bg-[#2B1F18]"
+                  >
+                    {isContractAuthority ? 'Check account' : 'Check holdings'}
+                  </button>
+                )}
+            </div>
+          );
+        })()}
       </div>
 
       {/* Ranked Largest Holders */}

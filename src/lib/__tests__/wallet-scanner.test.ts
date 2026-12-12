@@ -4,6 +4,7 @@ import {
   InvalidWalletAddressError,
   classifyWalletHolding,
   computeWalletScanSummary,
+  estimateRealizableExitValue,
   parseTokenAccountEntry,
   scanSolanaWallet,
 } from '@/lib/wallet-scanner';
@@ -253,6 +254,99 @@ describe('wallet-scanner', () => {
     expect(rateLimitedHolding.bucket).toBe('core_holding');
     expect(rateLimitedHolding.canCloseForRent).toBe(false);
     expect(rateLimitedHolding.canSweep).toBe(false);
+  });
+
+  it('applies transparent AMM liquidity-depth haircuts when a bag is large relative to pool reserve', () => {
+    // 1. Bag of $5,000 in a $10,000 pool (quote reserve = $5,000 -> impactRatio = 1.0 -> 50% haircut)
+    const thinPoolBag = classifyWalletHolding(
+      {
+        tokenAccount: FAKE_ATA_1,
+        mint: WIF_MINT,
+        program: 'spl-token',
+        rawAmount: '5000000000',
+        decimals: 6,
+        uiAmount: 5000,
+        rentSol: RENT_PER_TOKEN_ACCOUNT_SOL,
+        isFrozen: false,
+      },
+      {
+        mint: WIF_MINT,
+        symbol: 'THIN',
+        name: 'Thin Pool Coin',
+        decimals: 6,
+        imageUrl: null,
+        priceUsd: 1,
+        liquidityUsd: 10_000,
+        volume24hUsd: 2_500,
+        fetchedAt: Date.now(),
+      }
+    );
+    expect(thinPoolBag.bucket).toBe('core_holding');
+    expect(thinPoolBag.valueUsd).toBeCloseTo(5_000, 2);
+    expect(thinPoolBag.realizableValueUsd).toBeCloseTo(2_500, 2);
+    expect(thinPoolBag.liquidityHaircutUsd).toBeCloseTo(2_500, 2);
+    expect(thinPoolBag.bucketReason).toContain('Thin exit depth');
+    expect(thinPoolBag.bucketReason).toContain('50%');
+
+    // 2. Massive $50,000 paper bag in a $10,000 pool (quote reserve $5,000) -> capped below $5,000
+    const whaleOverhang = estimateRealizableExitValue({
+      mint: WIF_MINT,
+      bucket: 'core_holding',
+      valueUsd: 50_000,
+      liquidityUsd: 10_000,
+    });
+    expect(whaleOverhang.realizableValueUsd).toBeLessThan(5_000);
+    expect(whaleOverhang.realizableValueUsd).toBeCloseTo(50_000 / 11, 2);
+    expect(whaleOverhang.liquidityHaircutUsd).toBeCloseTo(50_000 - 50_000 / 11, 2);
+
+    // 3. $500 paper bag with ZERO indexed DEX liquidity -> protected from auto-burn, 0 realizable
+    const zeroLiqCore = classifyWalletHolding(
+      {
+        tokenAccount: FAKE_ATA_2,
+        mint: DEAD_MINT,
+        program: 'spl-token',
+        rawAmount: '500000000',
+        decimals: 6,
+        uiAmount: 500,
+        rentSol: RENT_PER_TOKEN_ACCOUNT_SOL,
+        isFrozen: false,
+      },
+      {
+        mint: DEAD_MINT,
+        symbol: 'GHOST',
+        name: 'Ghost Liquidity Coin',
+        decimals: 6,
+        imageUrl: null,
+        priceUsd: 1,
+        liquidityUsd: null,
+        volume24hUsd: 0,
+        fetchedAt: Date.now(),
+      }
+    );
+    expect(zeroLiqCore.bucket).toBe('core_holding');
+    expect(zeroLiqCore.realizableValueUsd).toBe(0);
+    expect(zeroLiqCore.liquidityHaircutUsd).toBeCloseTo(500, 2);
+    expect(zeroLiqCore.bucketReason).toContain('no indexed DEX liquidity');
+
+    // 4. Core stablecoin (USDC) is exempt from single-pool haircut
+    const usdcEstimate = estimateRealizableExitValue({
+      mint: USDC_MINT,
+      bucket: 'core_holding',
+      valueUsd: 50_000,
+      liquidityUsd: 10_000,
+    });
+    expect(usdcEstimate.realizableValueUsd).toBe(50_000);
+    expect(usdcEstimate.liquidityHaircutUsd).toBe(0);
+
+    // 5. Summary reconciles paper = realizable + haircut + trapped with zero double-counting
+    const summary = computeWalletScanSummary([thinPoolBag, zeroLiqCore], 100, 150);
+    expect(summary.totalPortfolioUsd).toBeCloseTo(5_600, 2);
+    expect(summary.realizablePortfolioUsd).toBeCloseTo(2_600, 2);
+    expect(summary.liquidityHaircutUsd).toBeCloseTo(3_000, 2);
+    expect((summary.realizablePortfolioUsd ?? 0) + (summary.liquidityHaircutUsd ?? 0)).toBeCloseTo(
+      summary.totalPortfolioUsd,
+      4
+    );
   });
 
   it('throws InvalidWalletAddressError on malformed wallet addresses', async () => {

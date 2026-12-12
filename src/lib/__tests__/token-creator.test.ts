@@ -1,6 +1,10 @@
 import { PublicKey } from '@solana/web3.js';
 import { describe, expect, it } from 'vitest';
-import { parseMetaplexMetadataBuffer } from '@/lib/token-creator';
+import {
+  METAPLEX_METADATA_PROGRAM_ID,
+  classifyAuthorityAddressKind,
+  parseMetaplexMetadataBuffer,
+} from '@/lib/token-creator';
 
 function writeBorshString(value: string): Buffer {
   const utf8 = Buffer.from(value, 'utf8');
@@ -90,5 +94,39 @@ describe('token-creator metadata parser', () => {
     const wrongKey = Buffer.alloc(120);
     wrongKey[0] = 1; // Not MetadataV1 (4)
     expect(parseMetaplexMetadataBuffer(wrongKey)).toBeNull();
+  });
+
+  it('distinguishes off-curve PDAs, programs, program accounts, and normal wallets honestly', () => {
+    const metadataProgram = new PublicKey(METAPLEX_METADATA_PROGRAM_ID);
+    const mint = new PublicKey('EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm');
+    const [pda] = PublicKey.findProgramAddressSync(
+      [Buffer.from('metadata'), metadataProgram.toBuffer(), mint.toBuffer()],
+      metadataProgram
+    );
+
+    expect(classifyAuthorityAddressKind(pda.toBase58())).toBe('pda');
+    expect(classifyAuthorityAddressKind('11111111111111111111111111111111')).toBe('program');
+
+    const onCurveWallet = '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM';
+    expect(classifyAuthorityAddressKind(onCurveWallet)).toBe('unknown');
+    expect(classifyAuthorityAddressKind(onCurveWallet, null)).toBe('wallet');
+    expect(
+      classifyAuthorityAddressKind(onCurveWallet, {
+        executable: false,
+        owner: '11111111111111111111111111111111',
+      })
+    ).toBe('wallet');
+    expect(
+      classifyAuthorityAddressKind(onCurveWallet, {
+        executable: true,
+        owner: 'BPFLoaderUpgradeab1e11111111111111111111111',
+      })
+    ).toBe('program');
+    expect(
+      classifyAuthorityAddressKind(onCurveWallet, {
+        executable: false,
+        owner: METAPLEX_METADATA_PROGRAM_ID,
+      })
+    ).toBe('program_account');
   });
 });

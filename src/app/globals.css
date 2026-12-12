@@ -25,11 +25,9 @@ body {
 }
 
 body {
-  background-image: radial-gradient(
-    ellipse 75% 40% at 50% 0%,
-    rgba(212, 155, 99, 0.055),
-    transparent 70%
-  );
+  background-image:
+    radial-gradient(ellipse 80% 48% at 50% -6%, rgba(212, 155, 99, 0.105), transparent 68%),
+    radial-gradient(ellipse 55% 38% at 85% 18%, rgba(158, 176, 91, 0.045), transparent 65%);
   background-attachment: fixed;
 }
 
@@ -53,7 +51,9 @@ body {
   .surface-card {
     background-color: #221813;
     border: 1px solid #372920;
-    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.24);
+    box-shadow:
+      0 6px 24px rgba(0, 0, 0, 0.28),
+      inset 0 1px 0 rgba(244, 236, 224, 0.05);
   }
 
   .surface-cream {
@@ -66,6 +66,15 @@ body {
     color: #f4ece0;
     border: 1px solid rgba(244, 236, 224, 0.16);
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34);
+  }
+
+  .surface-luxury {
+    background: linear-gradient(150deg, #33231a 0%, #241912 52%, #1a110c 100%);
+    color: #f4ece0;
+    border: 1px solid rgba(244, 236, 224, 0.18);
+    box-shadow:
+      0 24px 60px rgba(0, 0, 0, 0.52),
+      inset 0 1px 0 rgba(244, 236, 224, 0.14);
   }
 }
 

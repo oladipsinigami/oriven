@@ -10,7 +10,6 @@ import {
   Copy,
   ExternalLink,
   Link2,
-  MoreHorizontal,
   RefreshCw,
   Search,
   Share2,
@@ -20,13 +19,20 @@ import {
 import { CoinGeckoBadge } from '@/components/CoinGeckoBadge';
 import { ExitRealityCard } from '@/components/ExitRealityCard';
 import { HolderTrendChart } from '@/components/HolderTrendChart';
+import { LivingHomeView } from '@/components/LivingHomeView';
 import { SolanaMark } from '@/components/OrivenLogo';
 import { OwnershipMap } from '@/components/OwnershipMap';
 import { PriceAreaChart, type PriceChartRange } from '@/components/PriceAreaChart';
-import { TokenSearchOverlay, saveRecentTokenSearch } from '@/components/TokenSearchOverlay';
+import { RealityCardModal } from '@/components/RealityCardModal';
+import { saveRecentTokenSearch } from '@/components/TokenSearchOverlay';
 import { WalletFootprintDrawer } from '@/components/WalletFootprintDrawer';
 import { formatFiat, formatRelativeTime, shortAddress } from '@/lib/format';
-import type { FiatCurrency, TokenCreatorContext, TokenXRayReport } from '@/types/oriven';
+import type {
+  ExitRealityQuote,
+  FiatCurrency,
+  TokenCreatorContext,
+  TokenXRayReport,
+} from '@/types/oriven';
 
 export type ExploreSubTab = 'overview' | 'holders' | 'activity';
 
@@ -43,7 +49,9 @@ interface TokenXRayViewProps {
   privacyMode: boolean;
   onOpenSearchModal: () => void;
   onOpenSettings: () => void;
+  onOpenGuide?: () => void;
   onOpenWalletAddress?: (address: string) => void;
+  onOpenWalletTab?: () => void;
 }
 
 export function TokenXRayView({
@@ -58,8 +66,10 @@ export function TokenXRayView({
   fiatRates,
   privacyMode,
   onOpenSearchModal,
-  onOpenSettings,
+  onOpenSettings: _onOpenSettings,
+  onOpenGuide,
   onOpenWalletAddress,
+  onOpenWalletTab,
 }: TokenXRayViewProps) {
   const [report, setReport] = useState<TokenXRayReport | null>(null);
   const [creatorContext, setCreatorContext] = useState<TokenCreatorContext | null>(null);
@@ -75,10 +85,18 @@ export function TokenXRayView({
   const [copiedMint, setCopiedMint] = useState(false);
   const [tokenImgError, setTokenImgError] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [realityCardOpen, setRealityCardOpen] = useState(false);
+  const [exitRealitySnapshot, setExitRealitySnapshot] = useState<{
+    quote: ExitRealityQuote | null;
+    tradeUsd: number;
+    loading: boolean;
+  }>({ quote: null, tradeUsd: 500, loading: false });
   const [copiedBlink, setCopiedBlink] = useState(false);
   const [copiedWebLink, setCopiedWebLink] = useState(false);
 
   useEffect(() => {
+    setExitRealitySnapshot({ quote: null, tradeUsd: 500, loading: false });
+    setRealityCardOpen(false);
     if (!selectedMint) {
       setReport(null);
       setCreatorContext(null);
@@ -162,13 +180,14 @@ export function TokenXRayView({
 
   if (!selectedMint) {
     return (
-      <TokenSearchOverlay
-        mode="inline"
-        selectedMint={null}
+      <LivingHomeView
         onSelectMint={(mint) => {
           onSubTabChange('overview');
           onSelectMint(mint);
         }}
+        onInspectWallet={onOpenWalletAddress}
+        onOpenWalletTab={onOpenWalletTab}
+        onOpenGuide={onOpenGuide}
         currency={currency}
         fiatRates={fiatRates}
       />
@@ -211,21 +230,6 @@ export function TokenXRayView({
     setTimeout(() => setCopiedWebLink(false), 2000);
   }
 
-  function handleMobileBack() {
-    if (activeSubTab !== 'overview') {
-      onSubTabChange('overview');
-    } else {
-      onClearSelection();
-    }
-  }
-
-  const mobileBarTitle =
-    activeSubTab === 'overview'
-      ? 'Token'
-      : activeSubTab === 'holders'
-        ? 'Holders'
-        : 'Activity';
-
   const top10Pct = report?.distribution.top10Pct ?? null;
   const band1120 = report?.distribution.band11To20Pct ?? 0;
   const band2140 = report?.distribution.band21To40Pct ?? 0;
@@ -239,72 +243,29 @@ export function TokenXRayView({
 
   return (
     <div className="space-y-5">
-      {/* Contextual Mobile Navigation Bar */}
-      <div className="flex items-center justify-between gap-2 border-b border-[#34261E] pb-3 md:hidden">
-        <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={handleMobileBack}
-            aria-label={activeSubTab === 'overview' ? 'Back to token search' : 'Back to overview'}
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#3D2D23] bg-[#221813] text-[#F4ECE0] transition hover:bg-[#2F221A]"
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </button>
-          <span aria-hidden="true" className="h-4 w-px bg-[#3D2D23]" />
-          <span className="text-sm font-semibold text-[#F4ECE0]">{mobileBarTitle}</span>
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={onOpenSearchModal}
-            aria-label="Search token"
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#3D2D23] bg-[#221813] text-[#C8B8A6] transition hover:bg-[#2F221A] hover:text-[#F4ECE0]"
-          >
-            <Search className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setShareOpen(true)}
-            disabled={!report}
-            aria-label="Share Solana Blink"
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#3D2D23] bg-[#221813] text-[#C8B8A6] transition hover:bg-[#2F221A] hover:text-[#F4ECE0] disabled:opacity-40"
-          >
-            <Share2 className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            aria-label="Preferences and wallet"
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#3D2D23] bg-[#221813] text-[#C8B8A6] transition hover:bg-[#2F221A] hover:text-[#F4ECE0]"
-          >
-            <MoreHorizontal className="h-4 w-4" />
-          </button>
-        </div>
-      </div>
-
-      {/* Desktop Breadcrumb & Compact Triggers */}
-      <div className="hidden items-center justify-between md:flex">
-        <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs text-[#9A8775]">
+      {/* Unified Breadcrumb & Action Bar (Mobile + Desktop) */}
+      <div className="flex items-center justify-between gap-2 border-b border-[#34261E] pb-3">
+        <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-xs text-[#9A8775]">
           <button
             type="button"
             onClick={onClearSelection}
-            className="font-medium transition hover:text-[#F4ECE0]"
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#3D2D23] bg-[#221813] px-3 py-1.5 font-semibold text-[#F4ECE0] transition hover:border-[#D49B63] hover:bg-[#2F221A]"
           >
-            Explore
+            <ChevronLeft className="h-3.5 w-3.5 text-[#D49B63]" />
+            <span>Home</span>
           </button>
           <span aria-hidden="true">/</span>
-          <span className="font-semibold text-[#F4ECE0]">
+          <span className="truncate font-semibold text-[#F4ECE0]">
             {report?.symbol ?? shortAddress(selectedMint, 4, 4)}
           </span>
         </nav>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <button
             type="button"
             onClick={onOpenSearchModal}
-            aria-label="Search token"
-            className="inline-flex h-9 items-center gap-2 rounded-full border border-[#3D2D23] bg-[#221813] px-3.5 text-xs font-medium text-[#C8B8A6] transition hover:border-[#594639] hover:text-[#F4ECE0]"
+            aria-label="Search token or wallet"
+            className="hidden h-9 items-center gap-2 rounded-full border border-[#3D2D23] bg-[#221813] px-3.5 text-xs font-medium text-[#C8B8A6] transition hover:border-[#594639] hover:text-[#F4ECE0] sm:inline-flex"
           >
             <Search className="h-3.5 w-3.5" />
             <span>Search</span>
@@ -497,6 +458,88 @@ export function TokenXRayView({
             </div>
           </div>
 
+          {/* Plain-English Top Verdict Banner + Quick Navigation */}
+          {(() => {
+            const verdict = report.verdict;
+            const toneCls =
+              verdict.level === 'safe'
+                ? 'border-[#8EC999]/35 bg-[#1B261B]'
+                : verdict.level === 'high_risk'
+                  ? 'border-[#E88D7F]/40 bg-[#2E1815]'
+                  : 'border-[#E5B869]/35 bg-[#2A2013]';
+            const badgeCls =
+              verdict.level === 'safe'
+                ? 'bg-[#8EC999]/15 text-[#8EC999]'
+                : verdict.level === 'high_risk'
+                  ? 'bg-[#E88D7F]/15 text-[#E88D7F]'
+                  : 'bg-[#E5B869]/15 text-[#E5B869]';
+            const badgeLabel =
+              verdict.level === 'safe'
+                ? 'Looks healthy'
+                : verdict.level === 'high_risk'
+                  ? 'High risk'
+                  : 'Use caution';
+
+            return (
+              <div className={`rounded-2xl border p-4 ${toneCls}`}>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${badgeCls}`}
+                      >
+                        {badgeLabel}
+                      </span>
+                      <span className="text-sm font-semibold text-[#F4ECE0]">
+                        {verdict.headline}
+                      </span>
+                    </div>
+                    <p className="text-xs leading-relaxed text-[#D6C5B3]">{verdict.summary}</p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setRealityCardOpen(true)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#F4ECE0] px-2.5 py-1.5 text-[11px] font-bold text-[#1C130E] transition hover:bg-[#E7DAC6]"
+                    >
+                      <Share2 className="h-3 w-3" />
+                      <span>Share Reality Card</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSubTabChange('overview');
+                        setTimeout(() => {
+                          document
+                            .getElementById('exit-reality-section')
+                            ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        }, 60);
+                      }}
+                      className="rounded-lg border border-[#3D2D23] bg-[#19110D]/80 px-2.5 py-1.5 text-[11px] font-semibold text-[#F4ECE0] transition hover:border-[#D49B63]"
+                    >
+                      Can I sell it? ↓
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSubTabChange('holders')}
+                      className="rounded-lg border border-[#3D2D23] bg-[#19110D]/80 px-2.5 py-1.5 text-[11px] font-semibold text-[#F4ECE0] transition hover:border-[#D49B63]"
+                    >
+                      Who owns it? →
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSubTabChange('activity')}
+                      className="rounded-lg border border-[#3D2D23] bg-[#19110D]/80 px-2.5 py-1.5 text-[11px] font-semibold text-[#F4ECE0] transition hover:border-[#D49B63]"
+                    >
+                      Live trades →
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
           {/* Sub-navigation Tabs */}
           <div
             className="flex items-center gap-6 border-b border-[#34261E]"
@@ -505,9 +548,9 @@ export function TokenXRayView({
           >
             {(
               [
-                { id: 'overview', label: 'Overview' },
-                { id: 'holders', label: 'Holders' },
-                { id: 'activity', label: 'Activity' },
+                { id: 'overview', label: 'Summary' },
+                { id: 'holders', label: 'Who Owns It' },
+                { id: 'activity', label: 'Trades' },
               ] as const
             ).map((tab) => {
               const active = activeSubTab === tab.id;
@@ -555,19 +598,20 @@ export function TokenXRayView({
                       <div className="font-num text-lg font-bold text-[#F4ECE0]">
                         {formatFiat(report.liquidityUsd, currency, fiatRates, { compact: true })}
                       </div>
-                      <div className="text-xs text-[#C8B8A6]">DEX Liquidity</div>
+                      <div className="text-xs text-[#C8B8A6]">Pool Liquidity</div>
+                      <div className="text-[10px] text-[#8E7C6B]">Cash available to sell into</div>
                     </div>
                     <div>
                       <div className="font-num text-lg font-bold text-[#F4ECE0]">
                         {formatFiat(report.volume24hUsd, currency, fiatRates, { compact: true })}
                       </div>
-                      <div className="text-xs text-[#C8B8A6]">24h DEX Volume</div>
+                      <div className="text-xs text-[#C8B8A6]">24h Trading Volume</div>
                     </div>
                     <div className="col-span-2 sm:col-span-1">
                       <div className="font-num text-lg font-bold text-[#F4ECE0]">
                         {formatFiat(report.fdvUsd, currency, fiatRates, { compact: true })}
                       </div>
-                      <div className="text-xs text-[#C8B8A6]">FDV</div>
+                      <div className="text-xs text-[#C8B8A6]">Total Value (FDV)</div>
                     </div>
                   </div>
                 </section>
@@ -683,15 +727,25 @@ export function TokenXRayView({
               </div>
 
               {/* Exit Reality Check — Live Jupiter Swap v1 Sell Quote + Pool Overhang */}
-              <ExitRealityCard
-                mint={report.mint}
-                symbol={report.symbol}
-                liquidityUsd={report.liquidityUsd}
-                topHolders={report.topHolders}
-                currency={currency}
-                fiatRates={fiatRates}
-                privacyMode={privacyMode}
-              />
+              <div id="exit-reality-section">
+                <ExitRealityCard
+                  mint={report.mint}
+                  symbol={report.symbol}
+                  liquidityUsd={report.liquidityUsd}
+                  topHolders={report.topHolders}
+                  currency={currency}
+                  fiatRates={fiatRates}
+                  privacyMode={privacyMode}
+                  onQuoteChange={(quote, tradeUsd, isQuoteLoading) =>
+                    setExitRealitySnapshot({
+                      quote,
+                      tradeUsd,
+                      loading: Boolean(isQuoteLoading),
+                    })
+                  }
+                  onShareRealityCard={() => setRealityCardOpen(true)}
+                />
+              </div>
 
               {/* Bottom 2-Column Contextual Summary Row */}
               <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
@@ -894,43 +948,53 @@ export function TokenXRayView({
             </div>
           )}
 
-          {/* VIEW 2: HOLDERS */}
+          {/* VIEW 2: WHO OWNS IT */}
           {activeSubTab === 'holders' && (
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.12fr_1fr]">
-              <OwnershipMap
-                symbol={report.symbol}
-                holderCount={report.holderCount}
-                holdersLastUpdated={report.holdersLastUpdated}
-                distribution={report.distribution}
-                topHolders={report.topHolders}
-                creatorContext={creatorContext}
-                onInspectFootprint={(address, roleLabel) =>
-                  setFootprintTarget({ address, roleLabel })
-                }
-                currency={currency}
-                fiatRates={fiatRates}
-                privacyMode={privacyMode}
-              />
+            <div className="space-y-4">
+              <div className="rounded-xl border border-[#362820] bg-[#19110D] px-4 py-2.5 text-xs text-[#C8B8A6]">
+                See if a few wallets control most of the supply, and tap{' '}
+                <strong className="font-semibold text-[#F4ECE0]">Footprint</strong> on any wallet to inspect what else they hold.
+              </div>
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.12fr_1fr]">
+                <OwnershipMap
+                  symbol={report.symbol}
+                  holderCount={report.holderCount}
+                  holdersLastUpdated={report.holdersLastUpdated}
+                  distribution={report.distribution}
+                  topHolders={report.topHolders}
+                  creatorContext={creatorContext}
+                  onInspectFootprint={(address, roleLabel) =>
+                    setFootprintTarget({ address, roleLabel })
+                  }
+                  currency={currency}
+                  fiatRates={fiatRates}
+                  privacyMode={privacyMode}
+                />
 
-              <HolderTrendChart
-                symbol={report.symbol}
-                holderHistory={report.holderHistory}
-                ohlcv30d={report.ohlcv30d}
-                holderDelta30dCount={report.holderDelta30dCount}
-                holderDelta30dPct={report.holderDelta30dPct}
-                holderPeak30d={report.holderPeak30d}
-                holderTrough30d={report.holderTrough30d}
-                holderTrendDirection={report.verdict.holderTrendDirection}
-                holderTrendSummary={report.verdict.holderTrendSummary}
-                currency={currency}
-                fiatRates={fiatRates}
-              />
+                <HolderTrendChart
+                  symbol={report.symbol}
+                  holderHistory={report.holderHistory}
+                  ohlcv30d={report.ohlcv30d}
+                  holderDelta30dCount={report.holderDelta30dCount}
+                  holderDelta30dPct={report.holderDelta30dPct}
+                  holderPeak30d={report.holderPeak30d}
+                  holderTrough30d={report.holderTrough30d}
+                  holderTrendDirection={report.verdict.holderTrendDirection}
+                  holderTrendSummary={report.verdict.holderTrendSummary}
+                  currency={currency}
+                  fiatRates={fiatRates}
+                />
+              </div>
             </div>
           )}
 
-          {/* VIEW 3: ACTIVITY & SIGNALS */}
+          {/* VIEW 3: TRADES & SIGNALS */}
           {activeSubTab === 'activity' && (
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.45fr_1fr]">
+            <div className="space-y-4">
+              <div className="rounded-xl border border-[#362820] bg-[#19110D] px-4 py-2.5 text-xs text-[#C8B8A6]">
+                Recent buys vs. sells across Solana exchanges — helps you spot whether real traders are buying or dumping.
+              </div>
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.45fr_1fr]">
               {/* Left: DEX Swaps & Volume Breakdown */}
               <section className="surface-card rounded-2xl p-5">
                 <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1142,6 +1206,7 @@ export function TokenXRayView({
                 </section>
               </div>
             </div>
+            </div>
           )}
 
           {/* Partial Data Disclosure */}
@@ -1247,6 +1312,28 @@ export function TokenXRayView({
           </div>
         </div>
       )}
+      {/* Shareable Oriven Reality Card (Coin Check) */}
+      <RealityCardModal
+        open={realityCardOpen}
+        onClose={() => setRealityCardOpen(false)}
+        payload={
+          report
+            ? {
+                kind: 'coin',
+                report,
+                quote: exitRealitySnapshot.quote,
+                tradeUsd: exitRealitySnapshot.tradeUsd,
+                quoteLoading: exitRealitySnapshot.loading,
+              }
+            : null
+        }
+        onQuoteResolved={(quote, tradeUsd) =>
+          setExitRealitySnapshot({ quote, tradeUsd, loading: false })
+        }
+        currency={currency}
+        fiatRates={fiatRates}
+        privacyMode={privacyMode}
+      />
     </div>
   );
 }

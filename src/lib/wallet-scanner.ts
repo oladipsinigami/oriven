@@ -1,4 +1,4 @@
-import { Connection, LAMPORTS_PER_SOL, PublicKey, clusterApiUrl } from '@solana/web3.js';
+import { LAMPORTS_PER_SOL, PublicKey } from '@solana/web3.js';
 import {
   COINGECKO_ATTRIBUTION,
   getCoinGeckoConfig,
@@ -13,6 +13,12 @@ import {
   TOKEN_2022_PROGRAM_ID,
   findKnownTokenByMint,
 } from '@/lib/solana-constants';
+import {
+  getConfiguredExecutionNetwork,
+  getSolanaRpcEndpoint,
+  isRateLimitError,
+  withSolanaRpcFallback,
+} from '@/lib/solana-rpc';
 import type {
   HoldingBucket,
   SolanaNetwork,
@@ -22,10 +28,14 @@ import type {
   WalletTokenHolding,
 } from '@/types/oriven';
 
+export { getConfiguredExecutionNetwork, getSolanaRpcEndpoint };
+
 const WALLET_SCAN_CACHE_TTL_MS = 15_000;
 const MIN_LIQUID_POOL_USD = 5_000;
 const MIN_SWEEPABLE_VALUE_USD = 0.05;
 const CORE_HOLDING_THRESHOLD_USD = 25;
+const MIN_SIGNIFICANT_IMPACT_RATIO = 0.01;
+const THIN_EXIT_WARNING_RATIO = 0.05;
 
 export class InvalidWalletAddressError extends Error {
   constructor(message: string) {
@@ -53,22 +63,65 @@ export function resetWalletScannerCache(): void {
   inFlightScanPromises.clear();
 }
 
-export function getConfiguredExecutionNetwork(): SolanaNetwork {
-  return process.env.NEXT_PUBLIC_SOLANA_NETWORK?.trim().toLowerCase() === 'devnet'
-    ? 'devnet'
-    : 'mainnet-beta';
-}
+/**
+ * Estimate constant-product AMM realizable exit value for a holding given pool TVL (`liquidityUsd`).
+ * For a 50/50 pool with total reserve L, the quote side is R = L / 2, so selling spot value V yields:
+ *   realizable = V / (1 + V / R) = V / (1 + 2V / L)
+ *
+ * Core native/stablecoins (WSOL, USDC, USDT) are exempt due to deep multi-venue liquidity.
+ * Dead/risky holdings return 0 realizable and 0 haircut here because their full value is tracked in `trappedPaperUsd`.
+ */
+export function estimateRealizableExitValue(params: {
+  mint: string;
+  bucket: HoldingBucket;
+  valueUsd: number | null;
+  liquidityUsd: number | null;
+  pricingFailed?: boolean;
+  isFrozen?: boolean;
+}): {
+  realizableValueUsd: number | null;
+  liquidityHaircutUsd: number;
+  impactRatio: number | null;
+} {
+  if (params.bucket === 'empty_rent') {
+    return { realizableValueUsd: 0, liquidityHaircutUsd: 0, impactRatio: 0 };
+  }
+  if (params.bucket === 'dead_or_risky') {
+    return { realizableValueUsd: 0, liquidityHaircutUsd: 0, impactRatio: null };
+  }
+  if (params.valueUsd === null || !Number.isFinite(params.valueUsd)) {
+    return { realizableValueUsd: null, liquidityHaircutUsd: 0, impactRatio: null };
+  }
+  if (params.valueUsd <= 0) {
+    return { realizableValueUsd: 0, liquidityHaircutUsd: 0, impactRatio: 0 };
+  }
+  if (params.isFrozen) {
+    return {
+      realizableValueUsd: 0,
+      liquidityHaircutUsd: params.bucket === 'core_holding' ? params.valueUsd : 0,
+      impactRatio: null,
+    };
+  }
+  if (CORE_STABLE_OR_NATIVE_MINTS.has(params.mint) || params.pricingFailed) {
+    return { realizableValueUsd: params.valueUsd, liquidityHaircutUsd: 0, impactRatio: 0 };
+  }
+  if (params.liquidityUsd === null || !Number.isFinite(params.liquidityUsd) || params.liquidityUsd <= 0) {
+    return {
+      realizableValueUsd: 0,
+      liquidityHaircutUsd: params.valueUsd,
+      impactRatio: Number.POSITIVE_INFINITY,
+    };
+  }
 
-export function getSolanaRpcEndpoint(network: SolanaNetwork): string {
-  if (network === 'mainnet-beta') {
-    const mainnetRpc = process.env.NEXT_PUBLIC_SOLANA_MAINNET_RPC_URL?.trim();
-    if (mainnetRpc) return mainnetRpc;
+  const quoteReserveUsd = params.liquidityUsd / 2;
+  const impactRatio = params.valueUsd / quoteReserveUsd;
+  if (impactRatio < MIN_SIGNIFICANT_IMPACT_RATIO) {
+    return { realizableValueUsd: params.valueUsd, liquidityHaircutUsd: 0, impactRatio };
   }
-  const customRpc = process.env.NEXT_PUBLIC_SOLANA_RPC_URL?.trim();
-  if (customRpc && network === getConfiguredExecutionNetwork()) {
-    return customRpc;
-  }
-  return clusterApiUrl(network);
+
+  const realizableValueUsd = params.valueUsd / (1 + impactRatio);
+  const liquidityHaircutUsd = Math.max(0, params.valueUsd - realizableValueUsd);
+  return { realizableValueUsd, liquidityHaircutUsd, impactRatio };
 }
 
 export function parseTokenAccountEntry(
@@ -226,6 +279,45 @@ export function classifyWalletHolding(
     }
   }
 
+  const { realizableValueUsd, liquidityHaircutUsd, impactRatio } = estimateRealizableExitValue({
+    mint: account.mint,
+    bucket,
+    valueUsd,
+    liquidityUsd,
+    pricingFailed: options?.pricingFailed,
+    isFrozen: account.isFrozen,
+  });
+
+  if (
+    bucket === 'core_holding' &&
+    !CORE_STABLE_OR_NATIVE_MINTS.has(account.mint) &&
+    !options?.pricingFailed &&
+    !isLikelyNftAccount(account, market) &&
+    valueUsd !== null &&
+    valueUsd > 0
+  ) {
+    if (account.isFrozen) {
+      bucketReason = 'Core holding, but account is frozen by token issuer and cannot be sold.';
+    } else if (liquidityUsd === null || liquidityUsd <= 0) {
+      bucketReason =
+        'Protected ($25+ paper value), but no indexed DEX liquidity — likely unexitable at spot.';
+    } else if (impactRatio !== null && impactRatio >= THIN_EXIT_WARNING_RATIO) {
+      const haircutPct = Math.round((liquidityHaircutUsd / valueUsd) * 100);
+      bucketReason = `Thin exit depth (~${haircutPct}% est. AMM slippage vs. $${Math.round(liquidityUsd).toLocaleString('en-US')} pool) — real cash-out lower than spot.`;
+    }
+  } else if (
+    bucket === 'liquid_dust' &&
+    canSweep &&
+    valueUsd !== null &&
+    valueUsd > 0 &&
+    liquidityUsd !== null &&
+    impactRatio !== null &&
+    impactRatio >= THIN_EXIT_WARNING_RATIO
+  ) {
+    const haircutPct = Math.round((liquidityHaircutUsd / valueUsd) * 100);
+    bucketReason = `Liquid dust, but ~${haircutPct}% est. exit slippage vs. $${Math.round(liquidityUsd).toLocaleString('en-US')} pool.`;
+  }
+
   return {
     tokenAccount: account.tokenAccount,
     mint: account.mint,
@@ -238,6 +330,8 @@ export function classifyWalletHolding(
     uiAmount: account.uiAmount,
     priceUsd,
     valueUsd,
+    realizableValueUsd,
+    liquidityHaircutUsd,
     liquidityUsd,
     volume24hUsd,
     rentSol: account.rentSol,
@@ -260,7 +354,10 @@ export function computeWalletScanSummary(
   let reclaimableEmptyRentSol = 0;
   let reclaimableDeadRentSol = 0;
   let sweepableDustUsd = 0;
+  let realizableSweepableDustUsd = 0;
   let coreHoldingsUsd = 0;
+  let realizableCoreHoldingsUsd = 0;
+  let liquidityHaircutUsd = 0;
   let trappedPaperUsd = 0;
 
   for (const h of holdings) {
@@ -275,16 +372,38 @@ export function computeWalletScanSummary(
       }
     } else if (h.bucket === 'liquid_dust') {
       liquidDustCount += 1;
-      if (h.canSweep && h.valueUsd !== null) sweepableDustUsd += h.valueUsd;
+      if (h.valueUsd !== null && Number.isFinite(h.valueUsd)) {
+        if (h.canSweep) {
+          sweepableDustUsd += h.valueUsd;
+          const realVal =
+            h.realizableValueUsd !== undefined && h.realizableValueUsd !== null
+              ? h.realizableValueUsd
+              : h.valueUsd;
+          realizableSweepableDustUsd += realVal;
+          liquidityHaircutUsd += Math.max(0, h.valueUsd - realVal);
+        } else {
+          trappedPaperUsd += h.valueUsd;
+        }
+      }
     } else {
       coreHoldingCount += 1;
-      if (h.valueUsd !== null) coreHoldingsUsd += h.valueUsd;
+      if (h.valueUsd !== null && Number.isFinite(h.valueUsd)) {
+        coreHoldingsUsd += h.valueUsd;
+        const realVal =
+          h.realizableValueUsd !== undefined && h.realizableValueUsd !== null
+            ? h.realizableValueUsd
+            : h.valueUsd;
+        realizableCoreHoldingsUsd += realVal;
+        liquidityHaircutUsd += Math.max(0, h.valueUsd - realVal);
+      }
     }
   }
 
   const totalReclaimableSol = reclaimableEmptyRentSol + reclaimableDeadRentSol;
   const totalReclaimableUsd = totalReclaimableSol * solPriceUsd;
   const totalPortfolioUsd = solValueUsd + coreHoldingsUsd + sweepableDustUsd;
+  const realizablePortfolioUsd =
+    solValueUsd + realizableCoreHoldingsUsd + realizableSweepableDustUsd;
 
   return {
     totalAccounts: holdings.length,
@@ -297,7 +416,11 @@ export function computeWalletScanSummary(
     totalReclaimableSol,
     totalReclaimableUsd,
     sweepableDustUsd,
+    realizableSweepableDustUsd,
     coreHoldingsUsd,
+    realizableCoreHoldingsUsd,
+    realizablePortfolioUsd,
+    liquidityHaircutUsd,
     trappedPaperUsd,
     totalPortfolioUsd,
   };
@@ -314,20 +437,27 @@ async function performWalletScan(
   owner: PublicKey,
   network: SolanaNetwork
 ): Promise<WalletScanResponse> {
-  const endpoint = getSolanaRpcEndpoint(network);
-  const connection = new Connection(endpoint, 'confirmed');
   const splProgramId = new PublicKey(SPL_TOKEN_PROGRAM_ID);
   const token2022ProgramId = new PublicKey(TOKEN_2022_PROGRAM_ID);
 
   const [lamportsSettled, splSettled, token2022Settled, corePricesSettled] =
     await Promise.allSettled([
-      connection.getBalance(owner, 'confirmed'),
-      connection.getParsedTokenAccountsByOwner(owner, { programId: splProgramId }),
-      connection.getParsedTokenAccountsByOwner(owner, { programId: token2022ProgramId }),
+      withSolanaRpcFallback(network, (connection) => connection.getBalance(owner, 'confirmed')),
+      withSolanaRpcFallback(network, (connection) =>
+        connection.getParsedTokenAccountsByOwner(owner, { programId: splProgramId })
+      ),
+      withSolanaRpcFallback(network, (connection) =>
+        connection.getParsedTokenAccountsByOwner(owner, { programId: token2022ProgramId })
+      ),
       getCorePrices(),
     ]);
 
   if (lamportsSettled.status === 'rejected') {
+    if (isRateLimitError(lamportsSettled.reason)) {
+      throw new Error(
+        `Solana public ${network} RPC is currently rate-limiting requests (HTTP 429). Retry in a moment or configure SOLANA_MAINNET_RPC_URL (e.g. Helius, QuickNode, or Alchemy) in .env.local.`
+      );
+    }
     throw new Error(
       `Solana RPC error on ${network}: ${
         lamportsSettled.reason instanceof Error
@@ -338,8 +468,12 @@ async function performWalletScan(
   }
 
   if (splSettled.status === 'rejected' && token2022Settled.status === 'rejected') {
+    const rateLimited =
+      isRateLimitError(splSettled.reason) || isRateLimitError(token2022Settled.reason);
     throw new Error(
-      `Unable to fetch Solana token accounts on ${network}. Public RPC may be rate-limited; try again or configure NEXT_PUBLIC_SOLANA_RPC_URL.`
+      rateLimited
+        ? `Solana public ${network} RPC rate-limited token account lookup (HTTP 429). Retry shortly or configure SOLANA_MAINNET_RPC_URL / SOLANA_MAINNET_RPC_FALLBACK_URLS in .env.local.`
+        : `Unable to fetch Solana token accounts on ${network}. Configure SOLANA_MAINNET_RPC_URL or retry in a moment.`
     );
   }
 

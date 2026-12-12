@@ -1,10 +1,16 @@
-import { Connection, PublicKey } from '@solana/web3.js';
-import { getSolanaRpcEndpoint } from '@/lib/wallet-scanner';
-import type { MetaplexCreatorEntry, TokenCreatorContext } from '@/types/oriven';
+import { PublicKey } from '@solana/web3.js';
+import { withSolanaRpcFallback } from '@/lib/solana-rpc';
+import type {
+  AuthorityAddressKind,
+  CreatorPrimaryRole,
+  MetaplexCreatorEntry,
+  TokenCreatorContext,
+} from '@/types/oriven';
 
 export const METAPLEX_METADATA_PROGRAM_ID =
   'metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s';
 
+const SYSTEM_PROGRAM_ID = '11111111111111111111111111111111';
 const CREATOR_CACHE_TTL_MS = 300_000;
 const MAX_CREATORS_PER_METADATA = 10;
 
@@ -14,6 +20,56 @@ const inFlightCreatorPromises = new Map<string, Promise<TokenCreatorContext>>();
 export function resetTokenCreatorCache(): void {
   creatorCache.clear();
   inFlightCreatorPromises.clear();
+}
+
+/**
+ * Deterministically classify an onchain authority/creator address so UI copy never
+ * misrepresents a PDA, executable program, or protocol vault as a human dev wallet.
+ *
+ * - `accountInfo === null` means RPC confirmed the account does not exist yet (empty on-curve wallet or off-curve PDA).
+ * - `accountInfo === undefined` means account info was not probed or RPC failed.
+ */
+export function classifyAuthorityAddressKind(
+  address: string,
+  accountInfo?: { executable?: boolean; owner?: PublicKey | string } | null
+): AuthorityAddressKind {
+  const trimmed = address.trim();
+  if (!trimmed) return 'unknown';
+  if (trimmed === SYSTEM_PROGRAM_ID) return 'program';
+
+  let pubkey: PublicKey;
+  try {
+    pubkey = new PublicKey(trimmed);
+  } catch {
+    return 'unknown';
+  }
+
+  if (accountInfo?.executable === true) {
+    return 'program';
+  }
+
+  const onCurve = PublicKey.isOnCurve(pubkey.toBytes());
+  if (!onCurve) {
+    return 'pda';
+  }
+
+  if (accountInfo === undefined) {
+    return 'unknown';
+  }
+
+  if (accountInfo === null) {
+    return 'wallet';
+  }
+
+  const ownerStr =
+    typeof accountInfo.owner === 'string'
+      ? accountInfo.owner
+      : accountInfo.owner?.toBase58();
+  if (ownerStr && ownerStr !== SYSTEM_PROGRAM_ID) {
+    return 'program_account';
+  }
+
+  return 'wallet';
 }
 
 /**
@@ -106,8 +162,9 @@ async function fetchTokenCreatorFromRpc(mint: string): Promise<TokenCreatorConte
       metadataProgram
     );
 
-    const connection = new Connection(getSolanaRpcEndpoint('mainnet-beta'), 'confirmed');
-    const accountInfo = await connection.getAccountInfo(pda, 'confirmed');
+    const accountInfo = await withSolanaRpcFallback('mainnet-beta', (connection) =>
+      connection.getAccountInfo(pda, 'confirmed')
+    );
 
     if (!accountInfo || !accountInfo.data) {
       return {
@@ -116,6 +173,9 @@ async function fetchTokenCreatorFromRpc(mint: string): Promise<TokenCreatorConte
         isMutable: null,
         creators: [],
         primaryAddress: null,
+        primaryRole: null,
+        primaryAddressKind: 'unknown',
+        unavailableReason: 'no_metadata',
         source: 'unavailable',
         fetchedAt: now,
       };
@@ -129,6 +189,9 @@ async function fetchTokenCreatorFromRpc(mint: string): Promise<TokenCreatorConte
         isMutable: null,
         creators: [],
         primaryAddress: null,
+        primaryRole: null,
+        primaryAddressKind: 'unknown',
+        unavailableReason: 'no_metadata',
         source: 'unavailable',
         fetchedAt: now,
       };
@@ -137,6 +200,26 @@ async function fetchTokenCreatorFromRpc(mint: string): Promise<TokenCreatorConte
     const firstVerified = parsed.creators.find((c) => c.verified)?.address;
     const firstListed = parsed.creators[0]?.address;
     const primaryAddress = firstVerified ?? firstListed ?? parsed.updateAuthority;
+    const primaryRole: CreatorPrimaryRole = firstVerified
+      ? 'verified_creator'
+      : firstListed
+        ? 'listed_creator'
+        : 'update_authority';
+
+    let primaryAddressKind = classifyAuthorityAddressKind(primaryAddress);
+    if (primaryAddressKind === 'unknown') {
+      try {
+        const primaryPubkey = new PublicKey(primaryAddress);
+        const primaryAccountInfo = await withSolanaRpcFallback(
+          'mainnet-beta',
+          (connection) => connection.getAccountInfo(primaryPubkey, 'confirmed'),
+          { maxRetriesPerEndpoint: 0, timeoutMs: 4_000 }
+        );
+        primaryAddressKind = classifyAuthorityAddressKind(primaryAddress, primaryAccountInfo);
+      } catch {
+        // Keep 'unknown' if secondary authority probe fails — metadata itself is valid
+      }
+    }
 
     return {
       mint: mintPubkey.toBase58(),
@@ -144,6 +227,8 @@ async function fetchTokenCreatorFromRpc(mint: string): Promise<TokenCreatorConte
       isMutable: parsed.isMutable,
       creators: parsed.creators,
       primaryAddress,
+      primaryRole,
+      primaryAddressKind,
       source: 'metaplex_pda',
       fetchedAt: now,
     };
@@ -154,6 +239,9 @@ async function fetchTokenCreatorFromRpc(mint: string): Promise<TokenCreatorConte
       isMutable: null,
       creators: [],
       primaryAddress: null,
+      primaryRole: null,
+      primaryAddressKind: 'unknown',
+      unavailableReason: 'rpc_error',
       source: 'unavailable',
       fetchedAt: now,
     };

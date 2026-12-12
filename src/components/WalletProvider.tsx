@@ -41,13 +41,19 @@ export function WalletContextProvider({ children }: { children: ReactNode }) {
   const network = getClientSolanaNetwork();
 
   const endpoint = useMemo(() => {
+    const firstUrl = (raw?: string) =>
+      raw
+        ?.split(',')
+        .map((s) => s.trim())
+        .find((s) => /^https?:\/\//i.test(s));
+
     if (network === 'mainnet-beta') {
-      const mainnetRpc = process.env.NEXT_PUBLIC_SOLANA_MAINNET_RPC_URL?.trim();
+      const mainnetRpc = firstUrl(process.env.NEXT_PUBLIC_SOLANA_MAINNET_RPC_URL);
       if (mainnetRpc) {
         return mainnetRpc;
       }
     }
-    const customRpc = process.env.NEXT_PUBLIC_SOLANA_RPC_URL?.trim();
+    const customRpc = firstUrl(process.env.NEXT_PUBLIC_SOLANA_RPC_URL);
     if (customRpc) {
       return customRpc;
     }
