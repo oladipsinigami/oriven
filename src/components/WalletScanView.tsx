@@ -1039,6 +1039,7 @@ function AccountRow({
       : null;
 
   const hasLiquidityHaircut =
+    !holding.isFrozen &&
     (holding.liquidityHaircutUsd ?? 0) > 0.01 &&
     holding.realizableValueUsd !== undefined &&
     holding.realizableValueUsd !== null;
@@ -1087,6 +1088,11 @@ function AccountRow({
                 T22
               </span>
             )}
+            {holding.isFrozen && (
+              <span className="whitespace-nowrap rounded bg-[#E88D7F]/15 px-1.5 py-0.5 text-[9px] font-semibold text-[#E88D7F]">
+                Frozen
+              </span>
+            )}
             {hasLiquidityHaircut && (
               <span className="whitespace-nowrap rounded bg-[#E5B869]/15 px-1.5 py-0.5 text-[9px] font-semibold text-[#E5B869]">
                 Thin exit
@@ -1104,14 +1110,20 @@ function AccountRow({
               ? privacyMode
                 ? '•••'
                 : `+${holding.rentSol.toFixed(5)} SOL`
-              : hasLiquidityHaircut
-                ? formatFiat(holding.realizableValueUsd!, currency, fiatRates, { privacyMode })
-                : holding.valueUsd !== null
-                  ? formatFiat(holding.valueUsd, currency, fiatRates, { privacyMode })
-                  : 'Illiquid'}
+              : holding.isFrozen
+                ? formatFiat(0, currency, fiatRates, { privacyMode })
+                : hasLiquidityHaircut
+                  ? formatFiat(holding.realizableValueUsd!, currency, fiatRates, { privacyMode })
+                  : holding.valueUsd !== null
+                    ? formatFiat(holding.valueUsd, currency, fiatRates, { privacyMode })
+                    : 'Illiquid'}
           </div>
           <div className="text-[11px] text-[#9A8775]">
-            {hasLiquidityHaircut && holding.valueUsd !== null ? (
+            {holding.isFrozen && holding.valueUsd !== null && holding.valueUsd > 0 ? (
+              <span className="text-[#E88D7F]">
+                frozen (spot {formatFiat(holding.valueUsd, currency, fiatRates, { compact: true, privacyMode })})
+              </span>
+            ) : hasLiquidityHaircut && holding.valueUsd !== null ? (
               <span className="text-[#E5B869]">
                 est. exit (spot {formatFiat(holding.valueUsd, currency, fiatRates, { compact: true, privacyMode })})
               </span>

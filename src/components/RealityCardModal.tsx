@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Download, Loader2, RefreshCw, Share2, X } from 'lucide-react';
 import { OrivenLogo } from '@/components/OrivenLogo';
 import { formatFiat, shortAddress } from '@/lib/format';
@@ -54,10 +54,11 @@ function getCoinStamp(
       borderCls: 'border-[#D49B63]/45',
     };
   }
-  if (
-    quote?.status === 'no_route' ||
-    (quote?.priceImpactPct !== null && (quote?.priceImpactPct ?? 0) >= 12)
-  ) {
+  const impact =
+    typeof quote?.priceImpactPct === 'number' && Number.isFinite(quote.priceImpactPct)
+      ? quote.priceImpactPct
+      : null;
+  if (quote?.status === 'no_route' || (impact !== null && impact >= 12)) {
     return {
       label: 'EXIT TRAP',
       accentHex: '#E88D7F',
@@ -66,10 +67,7 @@ function getCoinStamp(
       borderCls: 'border-[#E88D7F]/45',
     };
   }
-  if (
-    (quote?.priceImpactPct !== null && (quote?.priceImpactPct ?? 0) >= 2) ||
-    (liquidityUsd !== null && liquidityUsd < 50_000)
-  ) {
+  if ((impact !== null && impact >= 2) || (liquidityUsd !== null && liquidityUsd < 50_000)) {
     return {
       label: 'THIN ICE',
       accentHex: '#E5B869',
@@ -137,22 +135,34 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
+function fitCanvasText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number
+): string {
+  if (maxWidth <= 0 || ctx.measureText(text).width <= maxWidth) {
+    return text;
+  }
+  const ellipsis = '…';
+  let lo = 0;
+  let hi = text.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    const candidate = `${text.slice(0, mid).trimEnd()}${ellipsis}`;
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return lo > 0 ? `${text.slice(0, lo).trimEnd()}${ellipsis}` : ellipsis;
+}
+
 async function resolveCanvasFonts(): Promise<{ sans: string; mono: string }> {
   const defaultSans = '"Plus Jakarta Sans", system-ui, -apple-system, sans-serif';
   const defaultMono = '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return { sans: defaultSans, mono: defaultMono };
-  }
-
-  try {
-    if (document.fonts && 'ready' in document.fonts) {
-      await Promise.race([
-        document.fonts.ready,
-        new Promise((resolve) => setTimeout(resolve, 1_200)),
-      ]);
-    }
-  } catch {
-    // Proceed with best available fonts
   }
 
   const rootStyle = getComputedStyle(document.documentElement);
@@ -162,6 +172,31 @@ async function resolveCanvasFonts(): Promise<{ sans: string; mono: string }> {
 
   const sans = rawSans ? `${rawSans}, ${defaultSans}` : defaultSans;
   const mono = rawMono ? `${rawMono}, ${defaultMono}` : defaultMono;
+
+  try {
+    if (document.fonts) {
+      const loaders: Array<Promise<unknown>> = [];
+      if (typeof document.fonts.load === 'function') {
+        loaders.push(
+          document.fonts.load(`700 44px ${sans}`),
+          document.fonts.load(`600 16px ${sans}`),
+          document.fonts.load(`500 19px ${mono}`)
+        );
+      }
+      if ('ready' in document.fonts) {
+        loaders.push(document.fonts.ready);
+      }
+      if (loaders.length > 0) {
+        await Promise.race([
+          Promise.allSettled(loaders),
+          new Promise((resolve) => setTimeout(resolve, 1_200)),
+        ]);
+      }
+    }
+  } catch {
+    // Proceed with best available fonts
+  }
+
   return { sans, mono };
 }
 
@@ -245,13 +280,11 @@ function renderRealityCardPng(options: {
   ctx.fillStyle = '#FAF6F0';
   ctx.fill();
 
+  const innerW = width - (pad + 38) * 2;
+
   ctx.fillStyle = '#FAF6F0';
   ctx.font = `700 22px ${sansFont}`;
   ctx.fillText('Oriven', pad + 82, headerY + 11);
-
-  ctx.fillStyle = '#9A8775';
-  ctx.font = `600 15px ${sansFont}`;
-  ctx.fillText(`·  ${options.eyebrow}`, pad + 162, headerY + 10);
 
   // Stamp badge right-aligned
   ctx.font = `700 15px ${sansFont}`;
@@ -268,21 +301,26 @@ function renderRealityCardPng(options: {
   ctx.fillStyle = options.stamp.accentHex;
   ctx.fillText(options.stamp.label, badgeX + 17, badgeY + 22);
 
-  // Main Title & Subtitle
+  ctx.fillStyle = '#9A8775';
+  ctx.font = `600 15px ${sansFont}`;
+  const eyebrowMaxW = Math.max(120, badgeX - (pad + 162) - 18);
+  ctx.fillText(fitCanvasText(ctx, `·  ${options.eyebrow}`, eyebrowMaxW), pad + 162, headerY + 10);
+
+  // Main Title & Subtitle (clamped cleanly inside inner card frame)
   ctx.fillStyle = '#FAF5EC';
   ctx.font = `700 44px ${sansFont}`;
-  ctx.fillText(options.title, pad + 38, headerY + 78);
+  ctx.fillText(fitCanvasText(ctx, options.title, innerW), pad + 38, headerY + 78);
 
   ctx.fillStyle = '#C8B8A6';
   ctx.font = `500 19px ${monoFont}`;
-  ctx.fillText(options.subtitle, pad + 38, headerY + 112);
+  ctx.fillText(fitCanvasText(ctx, options.subtitle, innerW), pad + 38, headerY + 112);
 
   // Two primary comparison wells (Spot/Paper vs Real Cash-Out)
   const boxY = headerY + 144;
   const gap = 22;
-  const innerW = width - (pad + 38) * 2;
   const colW = (innerW - gap) / 2;
   const boxH = 132;
+  const wellTextMaxW = colW - 52;
 
   // Left well
   drawRoundedRect(ctx, pad + 38, boxY, colW, boxH, 18);
@@ -293,10 +331,10 @@ function renderRealityCardPng(options: {
   ctx.stroke();
   ctx.fillStyle = '#9A8775';
   ctx.font = `600 16px ${sansFont}`;
-  ctx.fillText(options.leftLabel, pad + 64, boxY + 40);
+  ctx.fillText(fitCanvasText(ctx, options.leftLabel, wellTextMaxW), pad + 64, boxY + 40);
   ctx.fillStyle = '#D6C5B3';
   ctx.font = `700 42px ${sansFont}`;
-  ctx.fillText(options.leftValue, pad + 64, boxY + 98);
+  ctx.fillText(fitCanvasText(ctx, options.leftValue, wellTextMaxW), pad + 64, boxY + 98);
 
   // Right focal well
   const rightX = pad + 38 + colW + gap;
@@ -308,19 +346,26 @@ function renderRealityCardPng(options: {
   ctx.stroke();
   ctx.fillStyle = '#C8B8A6';
   ctx.font = `600 16px ${sansFont}`;
-  ctx.fillText(options.rightLabel, rightX + 26, boxY + 40);
+  ctx.fillText(fitCanvasText(ctx, options.rightLabel, wellTextMaxW), rightX + 26, boxY + 40);
   ctx.fillStyle = options.stamp.accentHex;
   ctx.font = `700 42px ${sansFont}`;
-  ctx.fillText(options.rightValue, rightX + 26, boxY + 98);
+  ctx.fillText(fitCanvasText(ctx, options.rightValue, wellTextMaxW), rightX + 26, boxY + 98);
 
   // Retention / Reality Meter Bar
   const meterY = boxY + boxH + 34;
   ctx.fillStyle = '#C8B8A6';
   ctx.font = `600 15px ${sansFont}`;
-  ctx.fillText(options.barLeftCaption, pad + 38, meterY);
-  const rightCapW = ctx.measureText(options.barRightCaption).width;
+  const leftCapText = fitCanvasText(ctx, options.barLeftCaption, innerW * 0.42);
+  ctx.fillText(leftCapText, pad + 38, meterY);
+  const leftCapW = ctx.measureText(leftCapText).width;
+  const rightCapText = fitCanvasText(
+    ctx,
+    options.barRightCaption,
+    Math.max(160, innerW - leftCapW - 24)
+  );
+  const rightCapW = ctx.measureText(rightCapText).width;
   ctx.fillStyle = options.stamp.accentHex;
-  ctx.fillText(options.barRightCaption, width - pad - 38 - rightCapW, meterY);
+  ctx.fillText(rightCapText, width - pad - 38 - rightCapW, meterY);
 
   drawRoundedRect(ctx, pad + 38, meterY + 12, innerW, 14, 7);
   ctx.fillStyle = '#140D0A';
@@ -335,14 +380,15 @@ function renderRealityCardPng(options: {
   // Bottom stats row (3 items)
   const statY = meterY + 68;
   const statStep = innerW / Math.max(1, options.stats.length);
+  const statMaxW = statStep - 18;
   options.stats.forEach((stat, idx) => {
     const sx = pad + 38 + idx * statStep;
     ctx.fillStyle = '#9A8775';
     ctx.font = `600 14px ${sansFont}`;
-    ctx.fillText(stat.label, sx, statY);
+    ctx.fillText(fitCanvasText(ctx, stat.label, statMaxW), sx, statY);
     ctx.fillStyle = '#FAF5EC';
     ctx.font = `700 24px ${sansFont}`;
-    ctx.fillText(stat.value, sx, statY + 32);
+    ctx.fillText(fitCanvasText(ctx, stat.value, statMaxW), sx, statY + 32);
   });
 
   // Footer
@@ -372,6 +418,8 @@ export function RealityCardModal({
   const [fetchedQuote, setFetchedQuote] = useState<ExitRealityQuote | null>(null);
   const [selfFetchingQuote, setSelfFetchingQuote] = useState(false);
   const [quoteRetryTick, setQuoteRetryTick] = useState(0);
+  const onQuoteResolvedRef = useRef(onQuoteResolved);
+  onQuoteResolvedRef.current = onQuoteResolved;
 
   useEffect(() => {
     if (!open) return;
@@ -388,6 +436,13 @@ export function RealityCardModal({
   const parentQuoteLoading = payload?.kind === 'coin' ? Boolean(payload.quoteLoading) : false;
 
   useEffect(() => {
+    setQuoteRetryTick(0);
+    setFetchedQuote((prev) =>
+      prev && prev.mint === coinMint && prev.inputUsd === coinTradeUsd ? prev : null
+    );
+  }, [open, coinMint, coinTradeUsd]);
+
+  useEffect(() => {
     if (!open || !coinMint) {
       setSelfFetchingQuote(false);
       return;
@@ -396,6 +451,7 @@ export function RealityCardModal({
       parentQuote &&
       parentQuote.mint === coinMint &&
       parentQuote.inputUsd === coinTradeUsd &&
+      parentQuote.status !== 'unavailable' &&
       quoteRetryTick === 0
     ) {
       setSelfFetchingQuote(false);
@@ -422,7 +478,7 @@ export function RealityCardModal({
         if (!cancelled) {
           const loaded = data as ExitRealityQuote;
           setFetchedQuote(loaded);
-          onQuoteResolved?.(loaded, coinTradeUsd);
+          onQuoteResolvedRef.current?.(loaded, coinTradeUsd);
         }
       } catch (err) {
         if (cancelled || (err instanceof Error && err.name === 'AbortError')) return;
@@ -437,7 +493,7 @@ export function RealityCardModal({
       cancelled = true;
       controller.abort();
     };
-  }, [open, coinMint, coinTradeUsd, parentQuote, parentQuoteLoading, quoteRetryTick, onQuoteResolved]);
+  }, [open, coinMint, coinTradeUsd, parentQuote, parentQuoteLoading, quoteRetryTick]);
 
   if (!open || !payload) return null;
 
@@ -461,10 +517,17 @@ export function RealityCardModal({
   if (payload.kind === 'coin') {
     const { report, tradeUsd } = payload;
     const matchingParent =
-      parentQuote && parentQuote.mint === report.mint ? parentQuote : null;
+      parentQuote && parentQuote.mint === report.mint && parentQuote.inputUsd === tradeUsd
+        ? parentQuote
+        : null;
     const matchingSelf =
-      fetchedQuote && fetchedQuote.mint === report.mint ? fetchedQuote : null;
-    const activeQuote = matchingParent ?? matchingSelf;
+      fetchedQuote && fetchedQuote.mint === report.mint && fetchedQuote.inputUsd === tradeUsd
+        ? fetchedQuote
+        : null;
+    const activeQuote =
+      matchingSelf && matchingSelf.status !== 'unavailable'
+        ? matchingSelf
+        : matchingParent ?? matchingSelf;
     isQuoteLoading = (parentQuoteLoading || selfFetchingQuote) && !activeQuote;
     canRetryCoinQuote = !isQuoteLoading && (!activeQuote || activeQuote.status === 'unavailable');
 
@@ -774,8 +837,9 @@ export function RealityCardModal({
 
           <button
             type="button"
+            disabled={isQuoteLoading}
             onClick={handleCopySummary}
-            className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#3D2D23] bg-[#19110D] px-4 py-2.5 text-xs font-semibold text-[#F4ECE0] transition hover:border-[#D49B63]"
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#3D2D23] bg-[#19110D] px-4 py-2.5 text-xs font-semibold text-[#F4ECE0] transition hover:border-[#D49B63] disabled:cursor-not-allowed disabled:opacity-55"
           >
             {copiedSummary ? (
               <Check className="h-3.5 w-3.5 text-[#8EC999]" />
@@ -785,15 +849,26 @@ export function RealityCardModal({
             <span>{copiedSummary ? 'Copied text' : 'Copy summary'}</span>
           </button>
 
-          <a
-            href={xIntentUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#D49B63]/45 bg-[#2C1F17] px-4 py-2.5 text-xs font-semibold text-[#F4ECE0] transition hover:border-[#D49B63] hover:bg-[#38271D]"
-          >
-            <Share2 className="h-3.5 w-3.5 text-[#D49B63]" />
-            <span>Post to X</span>
-          </a>
+          {isQuoteLoading ? (
+            <button
+              type="button"
+              disabled
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#D49B63]/45 bg-[#2C1F17] px-4 py-2.5 text-xs font-semibold text-[#F4ECE0] opacity-55 disabled:cursor-not-allowed"
+            >
+              <Share2 className="h-3.5 w-3.5 text-[#D49B63]" />
+              <span>Post to X</span>
+            </button>
+          ) : (
+            <a
+              href={xIntentUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#D49B63]/45 bg-[#2C1F17] px-4 py-2.5 text-xs font-semibold text-[#F4ECE0] transition hover:border-[#D49B63] hover:bg-[#38271D]"
+            >
+              <Share2 className="h-3.5 w-3.5 text-[#D49B63]" />
+              <span>Post to X</span>
+            </a>
+          )}
         </div>
       </div>
     </div>

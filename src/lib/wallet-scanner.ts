@@ -78,6 +78,8 @@ export function estimateRealizableExitValue(params: {
   liquidityUsd: number | null;
   pricingFailed?: boolean;
   isFrozen?: boolean;
+  /** Optional combined spot value across all accounts of this mint in the same wallet. */
+  combinedMintValueUsd?: number | null;
 }): {
   realizableValueUsd: number | null;
   liquidityHaircutUsd: number;
@@ -96,9 +98,11 @@ export function estimateRealizableExitValue(params: {
     return { realizableValueUsd: 0, liquidityHaircutUsd: 0, impactRatio: 0 };
   }
   if (params.isFrozen) {
+    // Frozen accounts are trapped by issuer freeze rather than AMM pool-depth slippage;
+    // computeWalletScanSummary routes frozen holdings into trappedPaperUsd.
     return {
       realizableValueUsd: 0,
-      liquidityHaircutUsd: params.bucket === 'core_holding' ? params.valueUsd : 0,
+      liquidityHaircutUsd: 0,
       impactRatio: null,
     };
   }
@@ -114,7 +118,13 @@ export function estimateRealizableExitValue(params: {
   }
 
   const quoteReserveUsd = params.liquidityUsd / 2;
-  const impactRatio = params.valueUsd / quoteReserveUsd;
+  const effectivePositionUsd =
+    typeof params.combinedMintValueUsd === 'number' &&
+    Number.isFinite(params.combinedMintValueUsd) &&
+    params.combinedMintValueUsd > params.valueUsd
+      ? params.combinedMintValueUsd
+      : params.valueUsd;
+  const impactRatio = effectivePositionUsd / quoteReserveUsd;
   if (impactRatio < MIN_SIGNIFICANT_IMPACT_RATIO) {
     return { realizableValueUsd: params.valueUsd, liquidityHaircutUsd: 0, impactRatio };
   }
@@ -205,7 +215,7 @@ export function isLikelyNftAccount(
 export function classifyWalletHolding(
   account: RawParsedTokenAccount,
   market: MultiTokenMarketData | undefined,
-  options?: { pricingFailed?: boolean }
+  options?: { pricingFailed?: boolean; combinedMintValueUsd?: number | null }
 ): WalletTokenHolding {
   const known = findKnownTokenByMint(account.mint);
   const symbol = market?.symbol ?? known?.symbol ?? account.mint.slice(0, 6);
@@ -286,9 +296,13 @@ export function classifyWalletHolding(
     liquidityUsd,
     pricingFailed: options?.pricingFailed,
     isFrozen: account.isFrozen,
+    combinedMintValueUsd: options?.combinedMintValueUsd,
   });
 
-  if (
+  if (bucket === 'core_holding' && account.isFrozen) {
+    bucketReason =
+      'Account is frozen by token issuer and cannot be sold or transferred.';
+  } else if (
     bucket === 'core_holding' &&
     !CORE_STABLE_OR_NATIVE_MINTS.has(account.mint) &&
     !options?.pricingFailed &&
@@ -296,9 +310,7 @@ export function classifyWalletHolding(
     valueUsd !== null &&
     valueUsd > 0
   ) {
-    if (account.isFrozen) {
-      bucketReason = 'Core holding, but account is frozen by token issuer and cannot be sold.';
-    } else if (liquidityUsd === null || liquidityUsd <= 0) {
+    if (liquidityUsd === null || liquidityUsd <= 0) {
       bucketReason =
         'Protected ($25+ paper value), but no indexed DEX liquidity — likely unexitable at spot.';
     } else if (impactRatio !== null && impactRatio >= THIN_EXIT_WARNING_RATIO) {
@@ -337,6 +349,7 @@ export function classifyWalletHolding(
     rentSol: account.rentSol,
     bucket,
     bucketReason,
+    isFrozen: account.isFrozen,
     canCloseForRent,
     canSweep,
   };
@@ -388,13 +401,17 @@ export function computeWalletScanSummary(
     } else {
       coreHoldingCount += 1;
       if (h.valueUsd !== null && Number.isFinite(h.valueUsd)) {
-        coreHoldingsUsd += h.valueUsd;
-        const realVal =
-          h.realizableValueUsd !== undefined && h.realizableValueUsd !== null
-            ? h.realizableValueUsd
-            : h.valueUsd;
-        realizableCoreHoldingsUsd += realVal;
-        liquidityHaircutUsd += Math.max(0, h.valueUsd - realVal);
+        if (h.isFrozen) {
+          trappedPaperUsd += h.valueUsd;
+        } else {
+          coreHoldingsUsd += h.valueUsd;
+          const realVal =
+            h.realizableValueUsd !== undefined && h.realizableValueUsd !== null
+              ? h.realizableValueUsd
+              : h.valueUsd;
+          realizableCoreHoldingsUsd += realVal;
+          liquidityHaircutUsd += Math.max(0, h.valueUsd - realVal);
+        }
       }
     }
   }
@@ -519,10 +536,25 @@ async function performWalletScan(
   const fiatRates = corePrices?.fiatRates ?? { usd: 1, ngn: 1, eur: 1, gbp: 1 };
   const solValueUsd = solBalance * solPriceUsd;
 
+  // Aggregate combined spot value per mint across multiple SPL accounts so split bags
+  // cannot understate constant-product AMM pool impact.
+  const combinedMintValueUsdMap = new Map<string, number>();
+  for (const acc of parsedAccounts) {
+    if (acc.isFrozen || acc.uiAmount <= 0) continue;
+    const price = marketMap.get(acc.mint)?.priceUsd;
+    if (typeof price === 'number' && Number.isFinite(price) && price > 0) {
+      combinedMintValueUsdMap.set(
+        acc.mint,
+        (combinedMintValueUsdMap.get(acc.mint) ?? 0) + acc.uiAmount * price
+      );
+    }
+  }
+
   const holdings = parsedAccounts
     .map((acc) =>
       classifyWalletHolding(acc, marketMap.get(acc.mint), {
         pricingFailed: failedMints.has(acc.mint),
+        combinedMintValueUsd: combinedMintValueUsdMap.get(acc.mint) ?? null,
       })
     )
     .sort((a, b) => {

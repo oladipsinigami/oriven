@@ -347,6 +347,70 @@ describe('wallet-scanner', () => {
       summary.totalPortfolioUsd,
       4
     );
+
+    // 6. Frozen core holding (even USDC) is routed to trappedPaperUsd, NOT pool-slippage haircut
+    const frozenUsdc = classifyWalletHolding(
+      {
+        tokenAccount: FAKE_ATA_3,
+        mint: USDC_MINT,
+        program: 'spl-token',
+        rawAmount: '500000000',
+        decimals: 6,
+        uiAmount: 500,
+        rentSol: RENT_PER_TOKEN_ACCOUNT_SOL,
+        isFrozen: true,
+      },
+      {
+        mint: USDC_MINT,
+        symbol: 'USDC',
+        name: 'USD Coin',
+        decimals: 6,
+        imageUrl: null,
+        priceUsd: 1,
+        liquidityUsd: 90_000_000,
+        volume24hUsd: 50_000_000,
+        fetchedAt: Date.now(),
+      }
+    );
+    expect(frozenUsdc.bucket).toBe('core_holding');
+    expect(frozenUsdc.isFrozen).toBe(true);
+    expect(frozenUsdc.realizableValueUsd).toBe(0);
+    expect(frozenUsdc.liquidityHaircutUsd).toBe(0);
+    expect(frozenUsdc.bucketReason).toContain('frozen');
+
+    const frozenSummary = computeWalletScanSummary([frozenUsdc], 100, 150);
+    expect(frozenSummary.realizablePortfolioUsd).toBeCloseTo(100, 2);
+    expect(frozenSummary.liquidityHaircutUsd).toBeCloseTo(0, 2);
+    expect(frozenSummary.trappedPaperUsd).toBeCloseTo(500, 2);
+
+    // 7. Split accounts for the same mint use combinedMintValueUsd so AMM impact cannot be gamed
+    const splitA = classifyWalletHolding(
+      {
+        tokenAccount: FAKE_ATA_1,
+        mint: WIF_MINT,
+        program: 'spl-token',
+        rawAmount: '2500000000',
+        decimals: 6,
+        uiAmount: 2500,
+        rentSol: RENT_PER_TOKEN_ACCOUNT_SOL,
+        isFrozen: false,
+      },
+      {
+        mint: WIF_MINT,
+        symbol: 'THIN',
+        name: 'Thin Pool Coin',
+        decimals: 6,
+        imageUrl: null,
+        priceUsd: 1,
+        liquidityUsd: 10_000,
+        volume24hUsd: 2_500,
+        fetchedAt: Date.now(),
+      },
+      { combinedMintValueUsd: 5_000 }
+    );
+    // Combined $5,000 against $5,000 quote reserve => impactRatio = 1.0 => 50% haircut => $1,250 each
+    expect(splitA.realizableValueUsd).toBeCloseTo(1_250, 2);
+    expect(splitA.liquidityHaircutUsd).toBeCloseTo(1_250, 2);
   });
 
   it('throws InvalidWalletAddressError on malformed wallet addresses', async () => {

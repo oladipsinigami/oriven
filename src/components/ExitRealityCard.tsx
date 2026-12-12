@@ -44,6 +44,7 @@ export function ExitRealityCard({
     async function loadQuote() {
       setLoading(true);
       setError(null);
+      setQuote((prev) => (prev && prev.mint === mint && prev.inputUsd === tradeUsd ? prev : null));
       onQuoteChange?.(null, tradeUsd, true);
       try {
         const res = await fetch(
@@ -75,10 +76,13 @@ export function ExitRealityCard({
     };
   }, [mint, tradeUsd, refreshTick]);
 
+  const activeQuote =
+    quote && quote.mint === mint && quote.inputUsd === tradeUsd ? quote : null;
+
   const overhang = computePoolOverhang(topHolders, liquidityUsd);
 
-  const impactPct = quote?.priceImpactPct ?? null;
-  const gapPct = quote?.effectiveGapPct ?? null;
+  const impactPct = activeQuote?.priceImpactPct ?? null;
+  const gapPct = activeQuote?.effectiveGapPct ?? null;
 
   const impactToneCls =
     impactPct === null
@@ -90,10 +94,10 @@ export function ExitRealityCard({
           : 'text-[#8EC999]';
 
   const keptPct =
-    quote?.status === 'no_route'
+    activeQuote?.status === 'no_route'
       ? 0
-      : quote?.status === 'executable' && quote.executableOutUsd !== null && tradeUsd > 0
-        ? Math.min(100, Math.max(0, (quote.executableOutUsd / tradeUsd) * 100))
+      : activeQuote?.status === 'executable' && activeQuote.executableOutUsd !== null && tradeUsd > 0
+        ? Math.min(100, Math.max(0, (activeQuote.executableOutUsd / tradeUsd) * 100))
         : null;
   const gaugeStrokeHex =
     keptPct === null
@@ -188,17 +192,17 @@ export function ExitRealityCard({
           <div className="flex items-center justify-between gap-3">
             <div>
               <div className="text-[11px] text-[#9A8775]">
-                Real cash-out ({quote?.outputSymbol ?? 'USDC'})
+                Real cash-out ({activeQuote?.outputSymbol ?? 'USDC'})
               </div>
-              {loading && !quote ? (
+              {loading && !activeQuote ? (
                 <div className="mt-1 flex items-center gap-1.5 text-xs text-[#C8B8A6]">
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-[#D49B63]" />
                   <span>Quoting DEX route…</span>
                 </div>
-              ) : quote?.status === 'executable' && quote.executableOutUsd !== null ? (
+              ) : activeQuote?.status === 'executable' && activeQuote.executableOutUsd !== null ? (
                 <>
                   <div className="font-num mt-0.5 text-xl font-bold text-[#FAF5EC]">
-                    {formatFiat(quote.executableOutUsd, currency, fiatRates, { privacyMode })}
+                    {formatFiat(activeQuote.executableOutUsd, currency, fiatRates, { privacyMode })}
                   </div>
                   <div className="font-num text-[11px] text-[#C8B8A6]">
                     {gapPct !== null
@@ -206,7 +210,7 @@ export function ExitRealityCard({
                       : 'Spot parity'}
                   </div>
                 </>
-              ) : quote?.status === 'no_route' ? (
+              ) : activeQuote?.status === 'no_route' ? (
                 <>
                   <div className="mt-0.5 inline-flex items-center gap-1.5 text-sm font-semibold text-[#E88D7F]">
                     <AlertTriangle className="h-4 w-4 shrink-0" />
@@ -257,7 +261,7 @@ export function ExitRealityCard({
           {/* Metric 2: Price Impact */}
           <div>
             <div className="text-[11px] text-[#9A8775]">Sell slippage</div>
-            {loading && !quote ? (
+            {loading && !activeQuote ? (
               <div className="mt-1 h-5 w-20 animate-pulse rounded bg-[#2B1F18]" />
             ) : impactPct !== null ? (
               <>
@@ -265,18 +269,18 @@ export function ExitRealityCard({
                   {impactPct < 0.01 ? '<0.01%' : `${impactPct.toFixed(2)}%`}
                 </div>
                 <div className="truncate text-[11px] text-[#C8B8A6]">
-                  {quote?.routeLabels && quote.routeLabels.length > 0
-                    ? `Via ${quote.routeLabels.join(', ')}`
+                  {activeQuote?.routeLabels && activeQuote.routeLabels.length > 0
+                    ? `Via ${activeQuote.routeLabels.join(', ')}`
                     : 'Jupiter Swap v1'}
                 </div>
               </>
             ) : (
               <>
                 <div className="mt-0.5 text-lg font-bold text-[#9A8775]">
-                  {quote?.status === 'no_route' ? 'Blocked' : 'Unavailable'}
+                  {activeQuote?.status === 'no_route' ? 'Blocked' : 'Unavailable'}
                 </div>
                 <div className="text-[11px] text-[#9A8775]">
-                  {quote?.status === 'no_route' ? 'Cannot exit onchain' : 'Route info missing'}
+                  {activeQuote?.status === 'no_route' ? 'Cannot exit onchain' : 'Route info missing'}
                 </div>
               </>
             )}

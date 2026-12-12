@@ -123,7 +123,7 @@ export function WalletFootprintDrawer({
               <span className="rounded-md bg-[#34251C] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#D49B63]">
                 {roleLabel}
               </span>
-              <span className="text-xs text-[#9A8775]">Onchain Wallet Footprint</span>
+              <span className="text-xs text-[#9A8775]">Onchain Holdings Snapshot</span>
             </div>
             <div className="mt-1.5 flex items-center gap-2">
               <span className="font-mono-code truncate text-sm font-semibold text-[#F4ECE0]">

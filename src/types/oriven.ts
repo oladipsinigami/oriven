@@ -202,6 +202,7 @@ export interface WalletTokenHolding {
   rentSol: number;
   bucket: HoldingBucket;
   bucketReason: string;
+  isFrozen?: boolean;
   canCloseForRent: boolean;
   canSweep: boolean;
 }

@@ -97,6 +97,8 @@ export function LivingHomeView({
   const [walletPreviewLoading, setWalletPreviewLoading] = useState<boolean>(false);
   const [walletPreviewError, setWalletPreviewError] = useState<string | null>(null);
   const [walletPreviewTick, setWalletPreviewTick] = useState<number>(0);
+  const walletPreviewLoadedRef = useRef<boolean>(false);
+  const lastWalletPreviewTickRef = useRef<number | null>(null);
 
   useEffect(() => {
     setRecentSearches(readRecentTokenSearches());
@@ -285,7 +287,12 @@ export function LivingHomeView({
 
   useEffect(() => {
     if (previewMode !== 'wallet') return;
-    if (walletPreview && walletPreviewTick === 0) return;
+    if (
+      walletPreviewLoadedRef.current &&
+      lastWalletPreviewTickRef.current === walletPreviewTick
+    ) {
+      return;
+    }
 
     let cancelled = false;
     const controller = new AbortController();
@@ -304,6 +311,8 @@ export function LivingHomeView({
           throw new Error(data?.error || `Wallet scan failed (HTTP ${res.status})`);
         }
         if (!cancelled) {
+          walletPreviewLoadedRef.current = true;
+          lastWalletPreviewTickRef.current = walletPreviewTick;
           setWalletPreview(data as WalletScanResponse);
         }
       } catch (err) {
@@ -321,7 +330,7 @@ export function LivingHomeView({
       cancelled = true;
       controller.abort();
     };
-  }, [previewMode, walletPreview, walletPreviewTick]);
+  }, [previewMode, walletPreviewTick]);
 
   const activeSpotlightQuote =
     spotlightQuote && spotlightQuote.mint === spotlightMint ? spotlightQuote : null;
@@ -334,7 +343,7 @@ export function LivingHomeView({
         ? Math.min(100, Math.max(0, (spotlightOutUsd / 500) * 100))
         : null;
   const spotlightBadge = (() => {
-    if (spotlightQuoteLoading && !activeSpotlightQuote) {
+    if (!spotlightReady || (spotlightQuoteLoading && !activeSpotlightQuote)) {
       return {
         label: 'Quoting…',
         cls: 'border-[#D49B63]/35 bg-[#D49B63]/12 text-[#D49B63]',
@@ -343,11 +352,11 @@ export function LivingHomeView({
         barCls: 'bg-[#D49B63]',
       };
     }
-    if (
-      activeSpotlightQuote?.status === 'no_route' ||
-      (activeSpotlightQuote?.priceImpactPct !== null &&
-        (activeSpotlightQuote?.priceImpactPct ?? 0) >= 12)
-    ) {
+    const impact =
+      typeof activeSpotlightQuote?.priceImpactPct === 'number'
+        ? activeSpotlightQuote.priceImpactPct
+        : null;
+    if (activeSpotlightQuote?.status === 'no_route' || (impact !== null && impact >= 12)) {
       return {
         label: 'Exit trap',
         cls: 'border-[#E88D7F]/40 bg-[#E88D7F]/12 text-[#E88D7F]',
@@ -357,8 +366,7 @@ export function LivingHomeView({
       };
     }
     if (
-      (activeSpotlightQuote?.priceImpactPct !== null &&
-        (activeSpotlightQuote?.priceImpactPct ?? 0) >= 2) ||
+      (impact !== null && impact >= 2) ||
       spotlightRisk.tier === 'thin' ||
       spotlightRisk.tier === 'trap'
     ) {
@@ -371,9 +379,18 @@ export function LivingHomeView({
         barCls: 'bg-[#E5B869]',
       };
     }
+    if (!activeSpotlightQuote || activeSpotlightQuote.status !== 'executable') {
+      return {
+        label: 'Unverified',
+        cls: 'border-[#D49B63]/35 bg-[#D49B63]/12 text-[#D49B63]',
+        valueTextCls: 'text-[#D49B63]',
+        valueBorderCls: 'border-[#D49B63]/35',
+        barCls: 'bg-[#D49B63]',
+      };
+    }
     return {
-      label: activeSpotlightQuote?.status === 'executable' ? 'Clean exit' : spotlightRisk.label,
-      cls: exitRiskBadgeProps(spotlightRisk.tier).cls,
+      label: 'Clean exit',
+      cls: exitRiskBadgeProps('clean').cls,
       valueTextCls: 'text-[#8EC999]',
       valueBorderCls: 'border-[#8EC999]/35',
       barCls: 'bg-gradient-to-r from-[#D49B63] to-[#8EC999]',
@@ -893,6 +910,12 @@ export function LivingHomeView({
                           style={{ width: `${cashablePct}%` }}
                         />
                       </div>
+                      {haircutUsd > 0.01 && (
+                        <div className="font-num text-[11px] text-[#E5B869]">
+                          Includes -{formatFiat(haircutUsd, currency, previewRates, { compact: true })}{' '}
+                          est. AMM pool-depth slippage haircut
+                        </div>
+                      )}
                     </div>
                   </>
                 ) : null}

@@ -342,7 +342,7 @@ export async function buildSweepToTargetTransaction(params: {
   if (network === 'devnet') {
     const blockhashInfo =
       params.recentBlockhashOverride ??
-      (await getSolanaConnection('devnet').getLatestBlockhash('confirmed'));
+      (await withSolanaRpcFallback('devnet', (conn) => conn.getLatestBlockhash('confirmed')));
 
     const memoText = `ORIVEN|SWEEP|INPUT=${inputSymbol}|MINT=${inputMintStr}|RAW=${rawAmount.toString()}|TARGET=${target.symbol}|SOURCE=COINGECKO`;
     const tx = new Transaction({
@@ -505,7 +505,7 @@ export async function buildBlinkTradeTransaction(params: {
   if (network === 'devnet') {
     const blockhashInfo =
       params.recentBlockhashOverride ??
-      (await getSolanaConnection('devnet').getLatestBlockhash('confirmed'));
+      (await withSolanaRpcFallback('devnet', (conn) => conn.getLatestBlockhash('confirmed')));
 
     const refUsd =
       params.refPriceUsd !== null && Number.isFinite(params.refPriceUsd)
